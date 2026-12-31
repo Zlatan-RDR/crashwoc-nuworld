@@ -18,6 +18,10 @@ typedef struct NwImageStats {
     unsigned vu_tokens;
     unsigned kept_ints;                    /* small values or -1 in pointer slots, kept as integers */
     unsigned unclaimed;                    /* void pointers to retail bytes no object claims (the mirror) */
+    unsigned usa_str_root_tables, usa_str_root_count;
+    unsigned usa_str_unit_tables, usa_str_unit_count;
+    uint32_t usa_font3d_addr;
+    unsigned usa_font3d_count;
 } NwImageStats;
 
 /* The caller verifies the ELF. */

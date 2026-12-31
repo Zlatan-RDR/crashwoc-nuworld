@@ -227,6 +227,35 @@ static void nw_font3d_load_usa101(const void *elf, size_t size)
         }
         nw_font3d_tab_len++;
     }
+    nw_image.stats->usa_font3d_addr = table_addr;
+    nw_image.stats->usa_font3d_count = (unsigned)nw_font3d_tab_len;
+}
+
+static unsigned nw_usa101_fill_table(const void *elf, size_t size, uint32_t pal_addr, void *host, unsigned count,
+                                     char *buf, size_t buf_size)
+{
+    uint32_t usa_addr = 0;
+    if (!nw_usa101_lookup(pal_addr, &usa_addr)) {
+        return 0;
+    }
+    void **dst = (void **)host;
+    unsigned updated = 0;
+    for (unsigned n = 0; n < count; n++) {
+        uint32_t ptr = 0;
+        if (!nw_elf_read_u32(elf, size, usa_addr + n * 4u, &ptr)) {
+            break;
+        }
+        if (ptr == 0u) {
+            dst[n] = NULL;
+            continue;
+        }
+        if (nw_elf_read_cstr(elf, size, ptr, buf, buf_size, false)) {
+            dst[n] = nw_image_strdup(buf);
+            nw_image.stats->pointers++;
+            updated++;
+        }
+    }
+    return updated;
 }
 
 static void nw_usa101_fill_strings(const NwImageTables *t, const void *elf, size_t size)
@@ -234,26 +263,27 @@ static void nw_usa101_fill_strings(const NwImageTables *t, const void *elf, size
     char buf[4096];
     for (unsigned i = 0; i < t->nroots; i++) {
         const NwImageRoot *r = &t->roots[i];
-        if (r->kind != NW_ROOT_CONVERT || !nw_is_char_ptr_type(r->elem)) {
+        if (r->kind != NW_ROOT_CONVERT || !nw_is_char_ptr_type(r->elem) || !r->host || r->count == 0u) {
             continue;
         }
-        uint32_t usa_addr = 0;
-        if (!nw_usa101_lookup(r->addr, &usa_addr)) {
-            continue;
+        unsigned updated = nw_usa101_fill_table(elf, size, r->addr, r->host, r->count, buf, sizeof(buf));
+        if (updated) {
+            nw_image.stats->usa_str_root_tables++;
+            nw_image.stats->usa_str_root_count += updated;
         }
-        void **dst = (void **)r->host;
-        for (unsigned n = 0; n < r->count; n++) {
-            uint32_t ptr = 0;
-            if (!nw_elf_read_u32(elf, size, usa_addr + n * 4u, &ptr)) {
-                break;
-            }
-            if (ptr == 0u) {
-                dst[n] = NULL;
+    }
+    for (unsigned u = 0; u < t->nunits; u++) {
+        const NwDataUnit *unit = t->units[u];
+        for (unsigned j = 0; j < unit->count; j++) {
+            const NwDataObj *d = &unit->objs[j];
+            /* Plain objects have no pointer slots (d->type is NULL); char* tables clear NW_DATA_PLAIN. */
+            if ((d->flags & NW_DATA_PLAIN) || !nw_is_char_ptr_type(d->type) || !d->host || d->count == 0u) {
                 continue;
             }
-            if (nw_elf_read_cstr(elf, size, ptr, buf, sizeof(buf), false)) {
-                dst[n] = nw_image_strdup(buf);
-                nw_image.stats->pointers++;
+            unsigned updated = nw_usa101_fill_table(elf, size, d->addr, d->host, d->count, buf, sizeof(buf));
+            if (updated) {
+                nw_image.stats->usa_str_unit_tables++;
+                nw_image.stats->usa_str_unit_count += updated;
             }
         }
     }

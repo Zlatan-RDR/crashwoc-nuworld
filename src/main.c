@@ -700,6 +700,14 @@ static int nw_boot_prepare(const char *data_dir, NwClockMode mode, bool hardware
         nw_log_error(NW_LOG_LOAD, "data image: %s", err);
         return 1;
     }
+    if (strcmp(vfs.manifest->name, "USA v1.01") == 0) {
+        nw_log_info(NW_LOG_LOAD,
+                    "USA v1.01: strings %u root tables (%u strings), %u unit tables (%u strings); "
+                    "Font3DTab at 0x%08x (%u entries)",
+                    stats.usa_str_root_tables, stats.usa_str_root_count,
+                    stats.usa_str_unit_tables, stats.usa_str_unit_count,
+                    (unsigned)stats.usa_font3d_addr, stats.usa_font3d_count);
+    }
     if (vfs.manifest->flags & NW_DISC_ENGLISH) {
         LANGUAGEOPTION = 0;
     }
