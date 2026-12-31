@@ -138,6 +138,17 @@ static bool nw_is_char_ptr_type(const NwType *elem)
 #define NW_USA101_INIT_FONT3D_ADDR 0x00231440u
 #define NW_USA101_INIT_FONT3D_SIZE 0x000001d8u
 #define NW_USA101_FONT3DTAB_FALLBACK 0x005df538u
+#define NW_USA101_FONT3DTAB_MIN_RELOC 59
+
+static uint16_t nw_font3d_le16(const uint8_t *p)
+{
+    return (uint16_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8));
+}
+
+static uint32_t nw_font3d_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
 
 static bool nw_font3d_entry_valid(const void *elf, size_t size, uint32_t addr, int32_t *ascii_out, char *name_out,
                                   size_t name_size)
@@ -168,10 +179,108 @@ static bool nw_font3d_table_valid(const void *elf, size_t size, uint32_t addr)
            nw_font3d_entry_valid(elf, size, addr + 16u, NULL, name, sizeof(name));
 }
 
+static int nw_count_font3d_entries(const void *elf, size_t size, uint32_t addr)
+{
+    char name[64];
+    int count = 0;
+    for (int i = 0; i < NW_FONT3D_MAX_ENTRIES; i++) {
+        uint32_t off = (uint32_t)(i * 16);
+        if (addr > UINT32_MAX - off) {
+            break;
+        }
+        uint32_t entry_addr = addr + off;
+        uint32_t w[4];
+        bool ok = true;
+        for (int k = 0; k < 4; k++) {
+            uint32_t woff = (uint32_t)(k * 4);
+            if (entry_addr > UINT32_MAX - woff || !nw_elf_read_u32(elf, size, entry_addr + woff, &w[k])) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok || (w[0] == 0u && w[1] == 0u && w[2] == 0u && w[3] == 0u)) {
+            break;
+        }
+        if (!nw_elf_read_cstr(elf, size, w[3], name, sizeof(name), true)) {
+            break;
+        }
+        count++;
+    }
+    return count;
+}
+
+static uint32_t nw_font3d_scan_pt_load(const void *elf, size_t size)
+{
+    const uint8_t *b = (const uint8_t *)elf;
+    if (size < 52u || memcmp(b, "\x7f" "ELF", 4) != 0 || b[4] != 1u || b[5] != 1u || nw_font3d_le16(b + 18) != 8u) {
+        return NW_USA101_FONT3DTAB_FALLBACK;
+    }
+    uint32_t orig_ascii[3];
+    for (uint32_t i = 0; i < 3u; i++) {
+        if (!nw_elf_read_u32(elf, size, NW_USA101_FONT3DTAB_FALLBACK + i * 16u, &orig_ascii[i])) {
+            return NW_USA101_FONT3DTAB_FALLBACK;
+        }
+    }
+    uint32_t phoff = nw_font3d_le32(b + 28);
+    uint16_t phentsize = nw_font3d_le16(b + 42);
+    uint16_t phnum = nw_font3d_le16(b + 44);
+    if (phentsize < 32u || phoff > size || (size_t)phnum > (size - phoff) / phentsize) {
+        return NW_USA101_FONT3DTAB_FALLBACK;
+    }
+    uint32_t best_addr = 0u;
+    int best_count = NW_USA101_FONT3DTAB_MIN_RELOC;
+    char name[64];
+    for (uint16_t i = 0; i < phnum; i++) {
+        const uint8_t *p = b + phoff + (size_t)i * phentsize;
+        if (nw_font3d_le32(p) != 1u) { /* PT_LOAD */
+            continue;
+        }
+        uint32_t offset = nw_font3d_le32(p + 4);
+        uint32_t vaddr = nw_font3d_le32(p + 8);
+        uint32_t filesz = nw_font3d_le32(p + 16);
+        uint32_t memsz = nw_font3d_le32(p + 20);
+        uint32_t flags = nw_font3d_le32(p + 24);
+        if ((flags & 4u) == 0u) { /* PF_R */
+            continue;
+        }
+        if (offset > size || filesz > size - offset || filesz > memsz || vaddr > UINT32_MAX - memsz) {
+            continue;
+        }
+        if (filesz < 48u) {
+            continue;
+        }
+        uint32_t start = (4u - (vaddr & 3u)) & 3u;
+        for (uint32_t pos = start; pos + 48u <= filesz; pos += 4u) {
+            uint32_t cand = vaddr + pos;
+            if (cand == NW_USA101_FONT3DTAB_FALLBACK) {
+                continue;
+            }
+            const uint8_t *e = b + offset + pos;
+            if (nw_font3d_le32(e) != orig_ascii[0] || nw_font3d_le32(e + 16) != orig_ascii[1] ||
+                nw_font3d_le32(e + 32) != orig_ascii[2]) {
+                continue;
+            }
+            if (!nw_elf_read_cstr(elf, size, nw_font3d_le32(e + 12), name, sizeof(name), true) ||
+                !nw_elf_read_cstr(elf, size, nw_font3d_le32(e + 28), name, sizeof(name), true) ||
+                !nw_elf_read_cstr(elf, size, nw_font3d_le32(e + 44), name, sizeof(name), true)) {
+                continue;
+            }
+            int count = nw_count_font3d_entries(elf, size, cand);
+            if (count > best_count) {
+                best_count = count;
+                best_addr = cand;
+            }
+        }
+    }
+    return best_addr ? best_addr : NW_USA101_FONT3DTAB_FALLBACK;
+}
+
 static uint32_t nw_font3d_find_usa101(const void *elf, size_t size)
 {
-    uint32_t hi[32] = { 0 };
-    bool has_hi[32] = { false };
+    uint32_t lui_val[32] = { 0 };
+    bool lui_set[32] = { false };
+    uint32_t best_addr = 0u;
+    int best_count = NW_USA101_FONT3DTAB_MIN_RELOC;
     for (uint32_t off = 0; off + 4u <= NW_USA101_INIT_FONT3D_SIZE; off += 4u) {
         uint32_t insn = 0;
         if (!nw_elf_read_u32(elf, size, NW_USA101_INIT_FONT3D_ADDR + off, &insn)) {
@@ -182,16 +291,23 @@ static uint32_t nw_font3d_find_usa101(const void *elf, size_t size)
         uint32_t rt = (insn >> 16) & 0x1Fu;
         uint32_t imm = insn & 0xFFFFu;
         if (op == 0x0Fu) { /* lui rt, imm */
-            hi[rt] = imm << 16;
-            has_hi[rt] = true;
-        } else if ((op == 0x09u || op == 0x0Du) && has_hi[rs]) { /* addiu / ori */
-            uint32_t cand = (op == 0x09u) ? (uint32_t)(hi[rs] + (uint32_t)(int32_t)(int16_t)imm) : (hi[rs] | imm);
-            if ((cand & 3u) == 0u && nw_font3d_table_valid(elf, size, cand)) {
-                return cand;
+            lui_val[rt] = imm << 16;
+            lui_set[rt] = (rt != 0u);
+        } else if ((op == 0x09u || op == 0x0Du) && lui_set[rs]) { /* addiu / ori */
+            uint32_t cand = (op == 0x09u) ? (uint32_t)(lui_val[rs] + (uint32_t)(int32_t)(int16_t)imm) : (lui_val[rs] | imm);
+            if ((cand & 3u) == 0u) {
+                int count = nw_count_font3d_entries(elf, size, cand);
+                if (count > best_count) {
+                    best_count = count;
+                    best_addr = cand;
+                }
             }
         }
     }
-    return NW_USA101_FONT3DTAB_FALLBACK;
+    if (best_addr != 0u) {
+        return best_addr;
+    }
+    return nw_font3d_scan_pt_load(elf, size);
 }
 
 static void nw_font3d_load_usa101(const void *elf, size_t size)
