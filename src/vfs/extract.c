@@ -40,14 +40,18 @@ static bool nw_extract_progress(NwCopy *c, size_t n)
 
 static bool nw_extract_critical(const NwManifest *m, const char *path)
 {
+    (void)m;
     size_t len = SDL_strlen(path);
-    return SDL_strcmp(path, "SYSTEM.CNF") == 0 || SDL_strcmp(path, m->boot) == 0 ||
-           (len > 4 && SDL_strcasecmp(path + len - 4, ".IRX") == 0);
+    return SDL_strcmp(path, "SYSTEM.CNF") == 0 || (len > 4 && SDL_strcasecmp(path + len - 4, ".IRX") == 0);
 }
 
 static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEntry *e, const NwManifest *m,
                             const char *dir, NwCopy *c)
 {
+    bool is_boot = SDL_strcmp(e->path, m->boot) == 0;
+    if (is_boot && f->size <= 64) {
+        return SDL_SetError("%s is %u bytes: not a valid ELF file", e->path, f->size);
+    }
     uint8_t digest[NW_SHA256_SIZE];
     NwSha256 sha;
     char *dest = nw_extract_path(dir, e->path);
@@ -68,6 +72,9 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
     for (uint64_t offset = 0; ok && offset < f->size;) {
         size_t n = f->size - offset < NW_EXTRACT_CHUNK ? (size_t)(f->size - offset) : NW_EXTRACT_CHUNK;
         ok = nw_iso_read(disc, f, offset, c->buf, n);
+        if (ok && is_boot && offset == 0 && (n < 4 || SDL_memcmp(c->buf, "\x7f" "ELF", 4) != 0)) {
+            ok = SDL_SetError("%s does not start with an ELF header", e->path);
+        }
         if (ok && SDL_WriteIO(out, c->buf, n) != n) {
             ok = nw_extract_fail("cannot write", dest);
         }

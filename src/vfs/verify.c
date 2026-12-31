@@ -201,22 +201,37 @@ const NwManifest *nw_verify_identity(NwDisc *disc, const NwIso *iso, const NwMan
         SDL_SetError("%s is missing", m->boot);
         return NULL;
     }
-    if (f->size != e->size) {
-        SDL_SetError("%s is %u bytes, expected %llu: not %s or a bad dump", m->boot, f->size,
-                     (unsigned long long)e->size, m->name);
+    if (f->size <= 64) {
+        SDL_SetError("%s is %u bytes: not a valid ELF file", m->boot, f->size);
         return NULL;
     }
+    uint8_t magic[4];
+    if (!nw_iso_read(disc, f, 0, magic, sizeof(magic))) {
+        return NULL;
+    }
+    if (SDL_memcmp(magic, "\x7f" "ELF", 4) != 0) {
+        SDL_SetError("%s does not start with an ELF header", m->boot);
+        return NULL;
+    }
+    if (f->size != e->size) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s is %u bytes, expected %llu (modified boot ELF accepted)",
+                    m->boot, f->size, (unsigned long long)e->size);
+    }
     uint8_t *buf = SDL_malloc(NW_VERIFY_CHUNK);
-    bool ok = buf && nw_verify_hash(disc, f, buf, digest, NULL) && nw_verify_digest(e, digest);
+    bool ok = buf && nw_verify_hash(disc, f, buf, digest, NULL);
+    if (ok && !nw_verify_digest(e, digest)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "modified boot ELF accepted: %s", SDL_GetError());
+        SDL_ClearError();
+    }
     SDL_free(buf);
     return ok ? m : NULL;
 }
 
 static bool nw_verify_critical(const NwManifest *m, const char *path)
 {
+    (void)m;
     size_t len = SDL_strlen(path);
-    return SDL_strcmp(path, "SYSTEM.CNF") == 0 || SDL_strcmp(path, m->boot) == 0 ||
-           (len > 4 && SDL_strcasecmp(path + len - 4, ".IRX") == 0);
+    return SDL_strcmp(path, "SYSTEM.CNF") == 0 || (len > 4 && SDL_strcasecmp(path + len - 4, ".IRX") == 0);
 }
 
 static bool nw_verify_hashed(const NwManifestEntry *e, unsigned flags)

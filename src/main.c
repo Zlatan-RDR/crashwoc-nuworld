@@ -273,15 +273,25 @@ static void *nw_read_elf(const NwVfs *vfs, size_t *size)
         return NULL;
     }
     int64_t n = nw_vfs_size(f);
-    void *data = n == (int64_t)e->size ? SDL_malloc((size_t)n) : NULL;
+    void *data = n > 64 ? SDL_malloc((size_t)n) : NULL;
     bool ok = data && nw_vfs_read(f, data, (size_t)n) == n;
     nw_vfs_close(f);
+    if (ok && SDL_memcmp(data, "\x7f" "ELF", 4) != 0) {
+        ok = false;
+    }
     if (ok) {
+        if (n != (int64_t)e->size) {
+            nw_log_warn(NW_LOG_LOAD, "%s is %lld bytes, expected %llu (modified boot ELF accepted)",
+                        vfs->manifest->boot, (long long)n, (unsigned long long)e->size);
+        }
         uint8_t digest[NW_SHA256_SIZE];
         char hex[NW_SHA256_HEX];
         nw_sha256(data, (size_t)n, digest);
         nw_sha256_hex(digest, hex);
-        ok = SDL_strcmp(hex, e->sha256) == 0;
+        if (SDL_strcmp(hex, e->sha256) != 0) {
+            nw_log_warn(NW_LOG_LOAD, "%s SHA-256 %s, expected %s (modified boot ELF accepted)",
+                        vfs->manifest->boot, hex, e->sha256);
+        }
     }
     if (!ok) {
         SDL_free(data);
