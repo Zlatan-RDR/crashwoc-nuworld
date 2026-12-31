@@ -212,6 +212,13 @@ const NwManifest *nw_verify_identity(NwDisc *disc, const NwIso *iso, const NwMan
     return ok ? m : NULL;
 }
 
+static bool nw_verify_critical(const NwManifest *m, const char *path)
+{
+    size_t len = SDL_strlen(path);
+    return SDL_strcmp(path, "SYSTEM.CNF") == 0 || SDL_strcmp(path, m->boot) == 0 ||
+           (len > 4 && SDL_strcasecmp(path + len - 4, ".IRX") == 0);
+}
+
 static bool nw_verify_hashed(const NwManifestEntry *e, unsigned flags)
 {
     return !(e->flags & NW_MANIFEST_SKIP) || (flags & NW_VERIFY_SKIPPED);
@@ -230,7 +237,7 @@ bool nw_verify_listing(const NwIso *iso, const NwManifest *m)
         if (!f) {
             return SDL_SetError("%s is missing", e->path);
         }
-        if (f->size != e->size) {
+        if (nw_verify_critical(m, e->path) && f->size != e->size) {
             return SDL_SetError("%s is %u bytes, expected %llu", e->path, f->size, (unsigned long long)e->size);
         }
     }

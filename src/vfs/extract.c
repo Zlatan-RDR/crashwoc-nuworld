@@ -38,7 +38,15 @@ static bool nw_extract_progress(NwCopy *c, size_t n)
     return !c->fn || c->fn(c->user, c->done, c->total) || SDL_SetError("cancelled");
 }
 
-static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEntry *e, const char *dir, NwCopy *c)
+static bool nw_extract_critical(const NwManifest *m, const char *path)
+{
+    size_t len = SDL_strlen(path);
+    return SDL_strcmp(path, "SYSTEM.CNF") == 0 || SDL_strcmp(path, m->boot) == 0 ||
+           (len > 4 && SDL_strcasecmp(path + len - 4, ".IRX") == 0);
+}
+
+static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEntry *e, const NwManifest *m,
+                            const char *dir, NwCopy *c)
 {
     uint8_t digest[NW_SHA256_SIZE];
     NwSha256 sha;
@@ -74,7 +82,12 @@ static bool nw_extract_file(NwDisc *disc, const NwIsoFile *f, const NwManifestEn
     }
     if (ok) {
         nw_sha256_final(&sha, digest);
-        ok = nw_verify_digest(e, digest);
+        if (nw_extract_critical(m, e->path)) {
+            ok = nw_verify_digest(e, digest);
+        } else if (!nw_verify_digest(e, digest)) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "modified disc file accepted: %s", SDL_GetError());
+            SDL_ClearError();
+        }
     }
     SDL_free(dest);
     return ok;
@@ -127,7 +140,8 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
     }
     for (size_t i = 0; i < m->count; i++) {
         if (!(m->entries[i].flags & NW_MANIFEST_SKIP)) {
-            c.total += m->entries[i].size;
+            const NwIsoFile *f = nw_iso_find(iso, m->entries[i].path);
+            c.total += f ? f->size : m->entries[i].size;
             files++;
         }
     }
@@ -142,7 +156,7 @@ const NwManifest *nw_extract_disc(NwDisc *disc, const NwIso *iso, const NwManife
     for (size_t i = 0; ok && i < m->count; i++) {
         const NwManifestEntry *e = &m->entries[i];
         if (!(e->flags & NW_MANIFEST_SKIP)) {
-            ok = nw_extract_file(disc, nw_iso_find(iso, e->path), e, dir, &c);
+            ok = nw_extract_file(disc, nw_iso_find(iso, e->path), e, m, dir, &c);
         }
     }
     ok = ok && nw_extract_stamp(dir, m, files) && nw_extract_swap(partial, final, old);

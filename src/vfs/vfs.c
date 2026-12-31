@@ -379,6 +379,11 @@ static NwVfsFile *nw_vfs_open_canon(const NwVfs *vfs, const char *key)
     uint8_t *data = NULL;
     if (!e || SDL_asprintf(&path, "%s%s", vfs->mounts[slot].root, e->path) >= 0) {
         data = nw_canon_load(vfs->canon, c, path, &size);
+        if (!data && path) {
+            /* Modified disc file: fall back to reading directly from disc/. */
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "canon skipped for %s: %s", key, SDL_GetError());
+            SDL_ClearError();
+        }
     }
     SDL_free(path);
     SDL_IOStream *io = data ? SDL_IOFromConstMem(data, size) : NULL;
