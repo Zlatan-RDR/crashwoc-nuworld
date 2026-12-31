@@ -395,11 +395,13 @@ static void nw_font3d_bind_scene(void)
             memset(dst, 0, sizeof(*dst));
             continue;
         }
+        char name_buf[64];
+        SDL_strlcpy(name_buf, src->name, sizeof(name_buf));
         dst->ascii = src->ascii;
         dst->name = (char *)src->name;
         dst->obj.scene = NULL;
         dst->obj.special = NULL;
-        NuSpecialFind(font3d_scene, &dst->obj, src->name);
+        NuSpecialFind(font3d_scene, &dst->obj, name_buf);
     }
     nw_font3d_bound_scene = font3d_scene;
 }
