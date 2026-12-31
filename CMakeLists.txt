@@ -148,13 +148,23 @@ add_executable(crashwoc-nuworld
   src/frontend/wizard.cpp)
 set_target_properties(crashwoc-nuworld PROPERTIES OUTPUT_NAME NuWorld)
 set(nw_shader_files
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/colour.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/view.vert.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/present.vert.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/vu.vert.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/vu.frag.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/silhouette.frag.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/gem.frag.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/xfade.frag.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/skystar.vert.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/sky.frag.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/clouds.frag.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/earth.frag.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/fx.frag.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/cloudvol.vert.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/cloudvol.frag.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/cloudsky.vert.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/cloudsky.frag.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/pclit.vert.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/pclit.frag.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/modelpc.vert.glsl
@@ -508,6 +518,7 @@ if(NUWORLD_TESTS)
   add_executable(nuworld_test_gsp_maps_gl tests/c/test_gsp_maps_gl.c src/gfx/gl.c src/gfx/scenetexture.c)
   target_link_libraries(nuworld_test_gsp_maps_gl PRIVATE nuworld_port)
   target_compile_options(nuworld_test_gsp_maps_gl PRIVATE -Wall -Wextra)
+  add_dependencies(nuworld_test_gsp_maps_gl nuworld_shaders)
   add_test(NAME gsp-maps-gl COMMAND nuworld_test_gsp_maps_gl ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/scenepc.frag.glsl ${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/present.frag.glsl)
   set_tests_properties(gsp-maps-gl PROPERTIES SKIP_RETURN_CODE 77)
   add_executable(nuworld_test_postfx_gl tests/c/test_postfx_gl.c src/gfx/gl.c src/gfx/pcprog.c src/gfx/postfx.c src/gfx/pctarget.c)

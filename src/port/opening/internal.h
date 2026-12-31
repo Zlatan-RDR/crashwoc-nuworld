@@ -209,6 +209,7 @@ void nw_opening_load_film_map(void);
 void nw_opening_find_jupiter(struct nugscn_s *sc);
 void nw_opening_view_point(const struct numtx_s *cam, float x, float y, float depth, float out[3]);
 bool nw_opening_clouds_on(void);
+bool nw_opening_sky_open(void);
 void nw_opening_passers(NwClouds *k);
 float nw_opening_wide(void);
 void nw_opening_sky(void);

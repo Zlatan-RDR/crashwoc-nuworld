@@ -15,9 +15,11 @@
 #include "gfx/interp.h"
 #include "gfx/modelpc.h"
 #include "gfx/postfx.h"
+#include "gfx/rndr.h"
 #include "gfx/pcshadow.h"
 #include "gfx/pcsky.h"
 #include "gfx/pcfx.h"
+#include "gfx/pcprog.h"
 #include "gfx/pctarget.h"
 #include "gfx/pcvolume.h"
 #include "gfx/pcworld.h"
@@ -108,6 +110,7 @@ static struct {
 static const NwVuMaterial nw_be_default = { .state = { .ztst = 2 } };
 
 static void nw_be_resolve(NwBeSurf *s);
+static void nw_be_small_free(void);
 static void nw_be_tone(const NwPacket *p, NwBeSurf *back);
 
 bool nw_backend_save(const char *path)
@@ -146,52 +149,11 @@ static void nw_be_screenshot(void *user)
 }
 
 
-static const char nw_be_present_vs[] =
-    "#version 330 core\n"
-    "uniform vec4 u_rect;\n"
-    "out vec2 v_pos;\n"
-    "void main()\n"
-    "{\n"
-    "    vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1);\n"
-    "    v_pos = mix(u_rect.xy, u_rect.zw, c);\n"
-    "    gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);\n"
-    "}\n";
-
-
 static bool nw_be_present_init(void)
 {
-    char *path = NULL;
-    if (SDL_asprintf(&path, "%sshaders/present.frag.glsl", SDL_GetBasePath()) < 0) return false;
-    char *fragment = SDL_LoadFile(path, NULL);
-    SDL_free(path);
-    if (!fragment) return false;
-    const char *const src[2] = { nw_be_present_vs, fragment };
-    static const GLenum type[2] = { GL_VERTEX_SHADER, GL_FRAGMENT_SHADER };
-    char log[1024] = "";
-    GLint ok = 1;
-    GLuint p = nw_be.present_prog = glCreateProgram();
-    for (int i = 0; i < 2 && ok; i++) {
-        GLuint s = glCreateShader(type[i]);
-        const char *parts[] = { "#version 330 core\n", src[i] };
-        glShaderSource(s, i == 0 ? 1 : 2, i == 0 ? &src[i] : parts, NULL);
-        glCompileShader(s);
-        glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-        if (!ok) {
-            glGetShaderInfoLog(s, sizeof(log), NULL, log);
-        }
-        glAttachShader(p, s);
-        glDeleteShader(s);
-    }
-    if (ok) {
-        glLinkProgram(p);
-        glGetProgramiv(p, GL_LINK_STATUS, &ok);
-        if (!ok) {
-            glGetProgramInfoLog(p, sizeof(log), NULL, log);
-        }
-    }
-    SDL_free(fragment);
-    if (!ok) {
-        return SDL_SetError("present: %s", log);
+    GLuint p = nw_be.present_prog = nw_pc_program_raw("present.vert.glsl", "present.frag.glsl");
+    if (!p) {
+        return SDL_SetError("present: its shaders do not build, see the log");
     }
     nw_be.present_rect = glGetUniformLocation(p, "u_rect");
     nw_be.present_level = glGetUniformLocation(p, "u_level");
@@ -264,6 +226,7 @@ void nw_backend_shutdown(void)
     nw_pctarget_free(&nw_be.copy);
     nw_pctarget_free(&nw_be.zcopy);
     nw_pctarget_free(&nw_be.mask.t);
+    nw_be_small_free();
     glDeleteTextures(1, &nw_be.zclut);
     glDeleteVertexArrays(1, &nw_be.rect_vao);
     glDeleteBuffers(1, &nw_be.rect_vbo);
@@ -926,6 +889,7 @@ static void nw_be_passes(NwVuProgram program, const NwVuObject *o, const NwVuMat
 
 static void nw_sky_draw(int x, int y, int w, int h, int gs_w);
 static void nw_clouds_draw(const NwPacket *p, const NwCmd *c);
+static NwClouds nw_clouds_frame;
 
 /* As the GS clears: sprites over the scissor with ZTST ALWAYS, the alpha test masking colour or Z; 0x80 alpha = 1.0. */
 static void nw_be_clear(const NwPacket *p, const NwCmd *c)
@@ -2079,6 +2043,24 @@ static void nw_be_history_keep(NwBeSurf *back, bool linear)
 }
 
 /* Runs once into GS memory, which keeps what it drew. */
+/* The earth's glow and clouds (NW_CMD_CLOUDS) come with the particles, after every solid thing. The title's water is
+   see-through while it forms, and is drawn before them: the ones that are to come into the same target, UINT32_MAX for
+   none, are drawn just before it instead, so they show through it and its depth does not cut them out. */
+static uint32_t nw_be_clouds_under(const NwPacket *p, uint32_t i)
+{
+    const NwCmd *c = &p->cmds[i];
+    if ((c->op != NW_CMD_SKIN && c->op != NW_CMD_DRAW) || c->mtl == NW_MTL_NONE ||
+        p->mtls[c->mtl].fx[0] != (float)NW_MTL_FX_VORTEX) {
+        return UINT32_MAX;
+    }
+    for (uint32_t k = i + 1; k < p->ncmds && p->cmds[k].op != NW_CMD_TARGET; k++) {
+        if (p->cmds[k].op == NW_CMD_CLOUDS) {
+            return k;
+        }
+    }
+    return UINT32_MAX;
+}
+
 static void nw_be_run(const NwPacket *p, NwBeSurf *back)
 {
     nw_be.runs++;
@@ -2135,7 +2117,7 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
         glEnable(GL_DEPTH_TEST);
         glPolygonMode(GL_FRONT_AND_BACK, nw_be.wireframe ? GL_LINE : GL_FILL);
     }
-    uint32_t rects = 0, sky_view = UINT32_MAX;
+    uint32_t rects = 0, sky_view = UINT32_MAX, clouds = UINT32_MAX; /* the clouds drawn ahead of their place */
     const NwBeSurf *sky_target = NULL;
     NwGrassStats grass = {0};
     nw_be.nheld = 0;
@@ -2154,6 +2136,9 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
         }
         if (c->op != NW_CMD_TARGET && c->op != NW_CMD_DISPLAY && (c->op < NW_CMD_PCFOG || c->op > NW_CMD_PCSPOT)) {
             nw_be.zcopy_fresh = false; /* a draw: the depth the screen effects share a copy of may have moved */
+        }
+        if (clouds == UINT32_MAX && nw_clouds_frame.on && (clouds = nw_be_clouds_under(p, i)) != UINT32_MAX) {
+            nw_clouds_draw(p, &p->cmds[clouds]);
         }
         switch (c->op) {
         case NW_CMD_DRAW:
@@ -2194,7 +2179,9 @@ static void nw_be_run(const NwPacket *p, NwBeSurf *back)
             nw_be_volumes(c);
             break;
         case NW_CMD_CLOUDS:
-            nw_clouds_draw(p, c);
+            if (i != clouds) {
+                nw_clouds_draw(p, c);
+            }
             break;
         case NW_CMD_WAVES:
             if (c->first < p->nwaves) {
@@ -2493,7 +2480,7 @@ static struct {
     bool failed;
 } nw_xf;
 
-static GLuint nw_xf_shader(GLenum type, const char *src)
+static GLuint nw_be_shader(GLenum type, const char *name, const char *src)
 {
     GLuint sh = glCreateShader(type);
     nw_gl_colour_source(sh, type, 1, &src, NULL);
@@ -2503,55 +2490,52 @@ static GLuint nw_xf_shader(GLenum type, const char *src)
     if (!ok) {
         char log[512] = "";
         glGetShaderInfoLog(sh, sizeof log, NULL, log);
-        SDL_Log("cross-dissolve shader: %s", log);
+        SDL_Log("shader %s: %s", name, log);
         glDeleteShader(sh);
         return 0;
     }
     return sh;
 }
 
-/* A shader from the executable's shaders folder (assets/shaders), as gfx/vu.c reads its own; 0 if it is missing or
-   does not compile (logged). */
-static GLuint nw_be_file_shader(GLenum type, const char *name)
+/* A shader from the executable's shaders folder (assets/shaders), as gfx/vu.c reads its own, with a define after its
+   first line (NULL: none); 0 if it is missing or does not compile (logged). */
+static GLuint nw_be_file_shader(GLenum type, const char *name, const char *define)
 {
     const char *base = SDL_GetBasePath();
-    char *path = NULL, *text = NULL;
+    char *path = NULL, *text = NULL, *built = NULL;
     if (base && SDL_asprintf(&path, "%sshaders/%s", base, name) >= 0) text = SDL_LoadFile(path, NULL);
     if (!text) SDL_Log("shader %s: %s", path ? path : name, SDL_GetError());
-    GLuint shader = text ? nw_xf_shader(type, text) : 0;
+    const char *rest = text ? SDL_strchr(text, '\n') : NULL; /* after its #version line */
+    if (define && rest && SDL_asprintf(&built, "%.*s\n#define %s\n%s", (int)(rest - text), text, define, rest + 1) < 0) {
+        built = NULL;
+    }
+    const char *src = define ? built : text;
+    GLuint shader = src ? nw_be_shader(type, name, src) : 0;
+    SDL_free(built);
     SDL_free(text);
     SDL_free(path);
     return shader;
 }
 
-static bool nw_xf_program(void)
+/* A vertex shader (NULL: view.vert.glsl, a triangle over the whole view) and a fragment shader of the shaders folder,
+   the fragment's built with a define of its own (NULL: none); 0 when they do not build. */
+static GLuint nw_be_view_program(const char *vertex, const char *name, const char *define)
 {
-    if (nw_xf.prog || nw_xf.failed) {
-        return nw_xf.prog != 0;
-    }
-    GLuint vs = nw_xf_shader(GL_VERTEX_SHADER,
-                             "#version 330 core\nout vec2 uv;\nvoid main() {\n"
-                             "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                             "    uv = p;\n    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n");
-    GLuint fs = nw_xf_shader(GL_FRAGMENT_SHADER,
-                             "#version 330 core\nuniform sampler2D kept;\nuniform vec4 alpha;\nin vec2 uv;\n"
-                             "out vec4 colour;\nvoid main() { colour = vec4(texture(kept, uv).rgb, alpha.x); }\n");
+    GLuint vs = nw_be_file_shader(GL_VERTEX_SHADER, vertex ? vertex : "view.vert.glsl", NULL);
+    GLuint fs = nw_be_file_shader(GL_FRAGMENT_SHADER, name, define), pr = 0;
     if (vs && fs) {
-        GLuint pr = glCreateProgram();
+        pr = glCreateProgram();
         glAttachShader(pr, vs);
         glAttachShader(pr, fs);
         glLinkProgram(pr);
         GLint ok = 0;
         glGetProgramiv(pr, GL_LINK_STATUS, &ok);
-        if (ok) {
-            nw_xf.prog = pr;
-            nw_xf.alpha = glGetUniformLocation(pr, "alpha");
-            nw_gl_colour_use(pr);
-            glUniform1i(glGetUniformLocation(pr, "kept"), 0);
-            nw_gl_colour_use(0);
-            glGenVertexArrays(1, &nw_xf.vao);
-        } else {
+        if (!ok) {
+            char log[512] = "";
+            glGetProgramInfoLog(pr, sizeof log, NULL, log);
+            SDL_Log("shader %s %s: %s", name, define ? define : "", log);
             nw_gl_colour_delete(pr);
+            pr = 0;
         }
     }
     if (vs) {
@@ -2560,8 +2544,79 @@ static bool nw_xf_program(void)
     if (fs) {
         glDeleteShader(fs);
     }
-    nw_xf.failed = nw_xf.prog == 0;
-    return nw_xf.prog != 0;
+    return pr;
+}
+
+/* The small pictures. The opening's nebula and clouds are noise worked out for each pixel, soft everywhere, and the
+   frame has far more pixels than they have detail (at scale 5 the frame is 4270 x 1280, more than a 1080p window
+   shows). So each is drawn into a picture of its own, no larger than its detail needs, and laid over the frame from it;
+   what is sharp (the stars, what stands in front of the clouds) stays at the frame's size. */
+#define NW_SMALL_UNIT 9 /* the picture's texture unit while it is laid over, past the ones the programs keep bound */
+
+typedef struct NwSmall {
+    NwPcTarget t;
+    int w, h;
+    GLint bound, vp[4]; /* the frame's framebuffer and view, put back by nw_small_end */
+} NwSmall;
+
+/* The size for rows at most over a view of w x h whose picture is aspect wide; false when the frame itself is about as
+   small, and the noise may as well go straight into it. */
+static bool nw_small_size(NwSmall *s, int w, int h, float aspect, int rows)
+{
+    s->h = SDL_min(h, rows);
+    s->w = SDL_min(w, (int)((float)rows * aspect + 0.5f));
+    return s->w > 0 && s->h > 0 && (double)s->w * s->h * 1.25 < (double)w * h;
+}
+
+/* Its framebuffer bound and empty, the view its whole, no scissor. False (nothing changed): it could not be made. */
+static bool nw_small_begin(NwSmall *s, const char *role)
+{
+    NwPcTargetDesc d = { .role = role, .width = s->w, .height = s->h, .colour = NW_PCF_RGBA16F,
+                         .encoding = NW_PCE_DATA, .filter = NW_PCFILTER_LINEAR, .clamp = true,
+                         .lifetime = NW_PCL_FRAME };
+    glGetIntegerv(0x8CA6 /* GL_DRAW_FRAMEBUFFER_BINDING */, &s->bound);
+    glGetIntegerv(NW_XF_VIEWPORT, s->vp);
+    if (!nw_pctarget_ensure(&s->t, &d, false)) {
+        return false;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, nw_pctarget_fbo(s->t));
+    glViewport(0, 0, s->w, s->h);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    return true;
+}
+
+/* The frame bound again, the picture on its unit for the program that lays it over. */
+static void nw_small_end(NwSmall *s)
+{
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)s->bound);
+    glViewport(s->vp[0], s->vp[1], s->vp[2], s->vp[3]);
+    glActiveTexture(GL_TEXTURE0 + NW_SMALL_UNIT);
+    glBindTexture(GL_TEXTURE_2D, nw_pctarget_colour(s->t));
+    glActiveTexture(GL_TEXTURE0);
+}
+
+static bool nw_xf_program(void)
+{
+    if (nw_xf.prog || nw_xf.failed) {
+        return nw_xf.prog != 0;
+    }
+    GLuint pr = nw_be_view_program(NULL, "xfade.frag.glsl", NULL);
+    nw_xf.failed = pr == 0;
+    if (!pr) {
+        return false;
+    }
+    nw_xf.prog = pr;
+    nw_xf.alpha = glGetUniformLocation(pr, "alpha");
+    nw_gl_colour_use(pr);
+    glUniform1i(glGetUniformLocation(pr, "kept"), 0);
+    nw_gl_colour_use(0);
+    if (!nw_xf.vao) {
+        glGenVertexArrays(1, &nw_xf.vao);
+    }
+    return true;
 }
 
 /* The back buffer as shown now, before the packet that asks for it draws over it. */
@@ -2642,55 +2697,167 @@ static void nw_xf_draw(NwBeSurf *back, float alpha)
    twinkling, the field turning slowly against the nebula. Each pixel's direction comes from the camera's axes and the
    game's projection (tan of the half fields: 0.394 tall, 0.525 across 640 GS pixels). GLSL: shaders/sky.frag.glsl. */
 
-static struct {
+/* Its programs: all of it into the frame at once, or its nebula small, then that over the frame and each star. */
+enum { NW_SKY_WHOLE, NW_SKY_NEBULA, NW_SKY_OVER, NW_SKY_STAR, NW_SKY_PROGRAMS };
+#define NW_SKY_ROWS 360 /* the nebula's finest folds are still a few pixels at this height */
+typedef struct NwSkyProgram {
     GLuint prog;
     GLint right, up, fwd, lens, band;
     bool failed;
-} nw_sky_gl;
+} NwSkyProgram;
+static NwSkyProgram nw_sky_gl[NW_SKY_PROGRAMS];
+static NwSmall nw_sky_small;
 static NwSky nw_sky_frame; /* the frame's sky, blended between its packets as the frame is */
 
-static bool nw_sky_program(void)
+typedef struct NwSkyStar { float dir[3], field, look[2]; } NwSkyStar;
+static struct {
+    GLuint vao, vbo;
+    int count;
+    bool tried;
+} nw_sky_stars;
+
+/* SDL_floorf, as exact for what comes here (well inside an int) and without the call. */
+static float nw_sky_floor(float v)
 {
-    if (nw_sky_gl.prog || nw_sky_gl.failed) {
-        return nw_sky_gl.prog != 0;
+    int i = (int)v;
+    return (float)(i - (v < (float)i));
+}
+
+/* sky.frag.glsl's h33; false, out left as it was, when its first number is over most: nearly every cell, and the other
+   two need not be worked out for it. */
+static bool nw_sky_hash(const float cell[3], float most, float out[3])
+{
+    static const float k[3] = { .1031f, .1030f, .0973f };
+    float p[3], d;
+    for (int i = 0; i < 3; i++) {
+        p[i] = cell[i] * k[i];
+        p[i] -= nw_sky_floor(p[i]);
     }
-    GLuint vs = nw_xf_shader(GL_VERTEX_SHADER,
-                             "#version 330 core\nout vec2 uv;\nvoid main() {\n"
-                             "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                             "    uv = p;\n    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n");
-    GLuint fs = nw_be_file_shader(GL_FRAGMENT_SHADER, "sky.frag.glsl");
-    if (vs && fs) {
-        GLuint pr = glCreateProgram();
-        glAttachShader(pr, vs);
-        glAttachShader(pr, fs);
-        glLinkProgram(pr);
-        GLint ok = 0;
-        glGetProgramiv(pr, GL_LINK_STATUS, &ok);
-        if (ok) {
-            nw_sky_gl.prog = pr;
-            nw_sky_gl.right = glGetUniformLocation(pr, "uright");
-            nw_sky_gl.up = glGetUniformLocation(pr, "uup");
-            nw_sky_gl.fwd = glGetUniformLocation(pr, "ufwd");
-            nw_sky_gl.lens = glGetUniformLocation(pr, "lens");
-            nw_sky_gl.band = glGetUniformLocation(pr, "uband");
-        } else {
-            nw_gl_colour_delete(pr);
+    d = p[0] * (p[1] + 33.33f) + p[1] * (p[0] + 33.33f) + p[2] * (p[2] + 33.33f);
+    for (int i = 0; i < 3; i++) {
+        p[i] += d;
+    }
+    float first = (p[0] + p[1]) * p[2];
+    first -= nw_sky_floor(first);
+    if (first > most) {
+        return false;
+    }
+    const float r[2] = { (p[0] + p[0]) * p[1], (p[1] + p[0]) * p[0] };
+    out[0] = first;
+    out[1] = r[0] - nw_sky_floor(r[0]);
+    out[2] = r[1] - nw_sky_floor(r[1]);
+    return true;
+}
+
+/* A field's stars, as sky.frag.glsl's stars() comes on them: one in density of the cells of a grid of scale to the
+   radius, seen where its direction meets the sphere no more than a cell away. Into out from n, up to max. */
+static int nw_sky_field(NwSkyStar *out, int n, int max, float scale, float density, float field)
+{
+    const int far = (int)scale + 3;
+    const float in = (scale - 3.0f) * (scale - 3.0f), past = (scale + 3.0f) * (scale + 3.0f);
+    for (int x = -far; x <= far; x++) {
+        for (int y = -far; y <= far; y++) {
+            float xy = (float)(x * x + y * y);
+            for (int z = -far; z <= far && xy <= past; z++) {
+                if (xy + (float)(z * z) < in) {
+                    z = SDL_max(z, -z - 1); /* across the inside, to the shell's other side */
+                    if (xy + (float)(z * z) < in) continue;
+                }
+                const float cell[3] = { (float)x, (float)y, (float)z };
+                const float other[3] = { cell[0] + 17.0f, cell[1] + 17.0f, cell[2] + 17.0f };
+                float r[3], q[3], l = 0;
+                if (xy + (float)(z * z) > past || !nw_sky_hash(cell, density, r)) continue;
+                nw_sky_hash(other, 1.0f, q);
+                for (int i = 0; i < 3; i++) {
+                    q[i] = cell[i] + 0.2f + 0.6f * q[i];
+                    l += q[i] * q[i];
+                }
+                l = 1.0f / SDL_sqrtf(l);
+                bool seen = n < max;
+                for (int i = 0; i < 3; i++) {
+                    q[i] *= l;
+                    seen = seen && SDL_fabsf(SDL_floorf(q[i] * scale) - cell[i]) <= 1.0f;
+                }
+                if (seen) {
+                    out[n++] = (NwSkyStar){ { q[0], q[1], q[2] }, field, { r[1], r[2] } };
+                }
+            }
         }
     }
-    if (vs) {
-        glDeleteShader(vs);
+    return n;
+}
+
+/* Every star there is, found once: some 4400, for the two fields of sky.frag.glsl's star_field(). */
+static bool nw_sky_stars_ready(void)
+{
+    enum { MAX = 8192 };
+    if (nw_sky_stars.tried) {
+        return nw_sky_stars.count > 0;
     }
-    if (fs) {
-        glDeleteShader(fs);
+    nw_sky_stars.tried = true;
+    NwSkyStar *stars = SDL_malloc(MAX * sizeof(*stars));
+    if (!stars) {
+        return false;
     }
-    nw_sky_gl.failed = nw_sky_gl.prog == 0;
-    return nw_sky_gl.prog != 0;
+    int n = nw_sky_field(stars, 0, MAX, 150.0f, 0.0035f, 0.0f);
+    n = nw_sky_field(stars, n, MAX, 60.0f, 0.0030f, 1.0f);
+    glGenVertexArrays(1, &nw_sky_stars.vao);
+    glBindVertexArray(nw_sky_stars.vao);
+    glGenBuffers(1, &nw_sky_stars.vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, nw_sky_stars.vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)n * sizeof(*stars)), stars, GL_STATIC_DRAW);
+    for (GLuint i = 0; i < 2; i++) {
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i, i ? 2 : 4, GL_FLOAT, GL_FALSE, sizeof(*stars),
+                              (const void *)(i ? offsetof(NwSkyStar, look) : offsetof(NwSkyStar, dir)));
+        glVertexAttribDivisor(i, 1);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    SDL_free(stars);
+    nw_sky_stars.count = n;
+    return n > 0;
+}
+
+static bool nw_sky_program(int which)
+{
+    static const char *const defines[NW_SKY_PROGRAMS] = { NULL, "SKY_NEBULA", "SKY_OVER", "SKY_STAR" };
+    NwSkyProgram *g = &nw_sky_gl[which];
+    if (g->prog || g->failed) {
+        return g->prog != 0;
+    }
+    GLuint pr = nw_be_view_program(which == NW_SKY_STAR ? "skystar.vert.glsl" : NULL, "sky.frag.glsl", defines[which]);
+    g->failed = pr == 0;
+    if (!pr) {
+        return false;
+    }
+    g->prog = pr;
+    g->right = glGetUniformLocation(pr, "uright");
+    g->up = glGetUniformLocation(pr, "uup");
+    g->fwd = glGetUniformLocation(pr, "ufwd");
+    g->lens = glGetUniformLocation(pr, "lens");
+    g->band = glGetUniformLocation(pr, "uband");
+    nw_gl_colour_use(pr);
+    glUniform1i(glGetUniformLocation(pr, "unebula"), NW_SMALL_UNIT);
+    return true;
+}
+
+/* One of them, its values set, for the draw that follows. lens: the half fields' tangents, the time, a pixel of the
+   frame in radians. */
+static void nw_sky_use(int which, const NwSky *k, const float lens[4])
+{
+    const NwSkyProgram *g = &nw_sky_gl[which];
+    nw_gl_colour_use(g->prog);
+    glUniform4fv(g->right, 1, (const float[4]){ k->right[0], k->right[1], k->right[2], 0 });
+    glUniform4fv(g->up, 1, (const float[4]){ k->up[0], k->up[1], k->up[2], 0 });
+    glUniform4fv(g->fwd, 1, (const float[4]){ k->fwd[0], k->fwd[1], k->fwd[2], 0 });
+    glUniform4fv(g->lens, 1, lens);
+    glUniform4fv(g->band, 1, (const float[4]){ k->band[0], k->band[1], k->band[2], 0 });
 }
 
 /* Over a cleared rectangle of the back buffer (GL pixels), as wide as w GS pixels. */
 static void nw_sky_draw(int x, int y, int w, int h, int gs_w)
 {
-    if (!nw_sky_frame.on || !nw_sky_program()) {
+    if (!nw_sky_frame.on) {
         return;
     }
     GLint blend, depth, scissor, stencil, prog, vao, dmask;
@@ -2710,23 +2877,46 @@ static void nw_sky_draw(int x, int y, int w, int h, int gs_w)
     glDisable(GL_STENCIL_TEST);
     glDepthMask(GL_FALSE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
-    nw_gl_colour_use(nw_sky_gl.prog);
     const NwSky *k = &nw_sky_frame;
     float lens[4] = { 0.5246f * (float)gs_w / 640.0f, 0.394f, k->time, 2.0f * 0.394f / (float)(h > 0 ? h : 1) };
-    float v[4] = { 0 };
-    SDL_memcpy(v, k->right, sizeof(k->right));
-    glUniform4fv(nw_sky_gl.right, 1, v);
-    SDL_memcpy(v, k->up, sizeof(k->up));
-    glUniform4fv(nw_sky_gl.up, 1, v);
-    SDL_memcpy(v, k->fwd, sizeof(k->fwd));
-    glUniform4fv(nw_sky_gl.fwd, 1, v);
-    glUniform4fv(nw_sky_gl.lens, 1, lens);
-    glUniform4fv(nw_sky_gl.band, 1, (const float[4]){ k->band[0], k->band[1], k->band[2], 0 });
     if (!nw_xf.vao) {
         glGenVertexArrays(1, &nw_xf.vao);
     }
     glBindVertexArray(nw_xf.vao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    /* A target of radiance takes the sky whole: light added there is not light added on the display. */
+    if (!nw_be_linear(nw_be.target) && nw_sky_program(NW_SKY_NEBULA) && nw_sky_program(NW_SKY_OVER) &&
+        nw_sky_program(NW_SKY_STAR) && nw_sky_stars_ready()) {
+        glBindVertexArray(nw_xf.vao);
+        if (nw_small_size(&nw_sky_small, w, h, lens[0] / lens[1], NW_SKY_ROWS) &&
+            nw_small_begin(&nw_sky_small, "sky_nebula")) {
+            nw_sky_use(NW_SKY_NEBULA, k, lens);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            nw_small_end(&nw_sky_small);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+            nw_sky_use(NW_SKY_OVER, k, lens);
+        } else {
+            nw_sky_use(NW_SKY_NEBULA, k, lens); /* the frame is as small */
+        }
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        nw_sky_use(NW_SKY_STAR, k, lens);
+        GLint src_rgb, dst_rgb, src_a, dst_a, eq_rgb, eq_a;
+        glGetIntegerv(NW_XF_BLEND_SRC_RGB, &src_rgb);
+        glGetIntegerv(NW_XF_BLEND_DST_RGB, &dst_rgb);
+        glGetIntegerv(NW_XF_BLEND_SRC_ALPHA, &src_a);
+        glGetIntegerv(NW_XF_BLEND_DST_ALPHA, &dst_a);
+        glGetIntegerv(NW_XF_BLEND_EQUATION_RGB, &eq_rgb);
+        glGetIntegerv(NW_XF_BLEND_EQUATION_ALPHA, &eq_a);
+        glEnable(GL_BLEND);
+        glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+        glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+        glBindVertexArray(nw_sky_stars.vao);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, nw_sky_stars.count);
+        glBlendFuncSeparate((GLenum)src_rgb, (GLenum)dst_rgb, (GLenum)src_a, (GLenum)dst_a);
+        glBlendEquationSeparate((GLenum)eq_rgb, (GLenum)eq_a);
+    } else if (nw_sky_program(NW_SKY_WHOLE)) {
+        nw_sky_use(NW_SKY_WHOLE, k, lens);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
     glBindVertexArray((GLuint)vao);
     nw_gl_colour_use((GLuint)prog);
     (blend ? glEnable : glDisable)(GL_BLEND);
@@ -2744,11 +2934,16 @@ static void nw_sky_draw(int x, int y, int w, int h, int gs_w)
    where the clouds show gives the fragment's depth through the command's own view, so what stands in front of them
    (the station, the logo) keeps them out. GLSL: shaders/clouds.frag.glsl. */
 
-static struct {
+/* Their programs: into the frame at once, or into the small picture, then that over the frame. */
+enum { NW_CLOUDS_WHOLE, NW_CLOUDS_SMALL, NW_CLOUDS_OVER, NW_CLOUDS_PROGRAMS };
+#define NW_CLOUDS_ROWS 540
+typedef struct NwCloudsProgram {
     GLuint prog;
     GLint lv, inv, c, r, sun;
     bool failed;
-} nw_clouds_gl;
+} NwCloudsProgram;
+static NwCloudsProgram nw_clouds_gl[NW_CLOUDS_PROGRAMS];
+static NwSmall nw_clouds_small;
 
 /* The opening's Universal globe (NwClouds' film fields), in two passes of one program. u_pass.x 0: the globe over
    the station earth's tiles: for each pixel the ray onto its sphere, the map read by the point's direction turned
@@ -2764,7 +2959,6 @@ static struct {
     const uint8_t *map_data, *mask_data, *cap_data; /* the images uploaded */
     bool failed;
 } nw_earth_gl;
-static NwClouds nw_clouds_frame;
 
 /* The passers-by (NwClouds.fx), drawn before the clouds in the same view: each placed in the world, so the planets,
    the earth and the station stand in front of it as they should; drawn on the screen from its projection, cartoon
@@ -2782,35 +2976,16 @@ static bool nw_fx_program(void)
     if (nw_fx_gl.prog || nw_fx_gl.failed) {
         return nw_fx_gl.prog != 0;
     }
-    GLuint vs = nw_xf_shader(GL_VERTEX_SHADER,
-                             "#version 330 core\nout vec2 ndc;\nvoid main() {\n"
-                             "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                             "    ndc = p * 2.0 - 1.0;\n    gl_Position = vec4(ndc, 0.0, 1.0);\n}\n");
-    GLuint fs = nw_be_file_shader(GL_FRAGMENT_SHADER, "fx.frag.glsl");
-    if (vs && fs) {
-        GLuint pr = glCreateProgram();
-        glAttachShader(pr, vs);
-        glAttachShader(pr, fs);
-        glLinkProgram(pr);
-        GLint ok = 0;
-        glGetProgramiv(pr, GL_LINK_STATUS, &ok);
-        if (ok) {
-            nw_fx_gl.prog = pr;
-            nw_fx_gl.lv = glGetUniformLocation(pr, "u_lv");
-            nw_fx_gl.fx = glGetUniformLocation(pr, "u_fx");
-            nw_fx_gl.vp = glGetUniformLocation(pr, "u_vp");
-        } else {
-            nw_gl_colour_delete(pr);
-        }
+    GLuint pr = nw_be_view_program(NULL, "fx.frag.glsl", NULL);
+    nw_fx_gl.failed = pr == 0;
+    if (!pr) {
+        return false;
     }
-    if (vs) {
-        glDeleteShader(vs);
-    }
-    if (fs) {
-        glDeleteShader(fs);
-    }
-    nw_fx_gl.failed = nw_fx_gl.prog == 0;
-    return nw_fx_gl.prog != 0;
+    nw_fx_gl.prog = pr;
+    nw_fx_gl.lv = glGetUniformLocation(pr, "u_lv");
+    nw_fx_gl.fx = glGetUniformLocation(pr, "u_fx");
+    nw_fx_gl.vp = glGetUniformLocation(pr, "u_vp");
+    return true;
 }
 
 static bool nw_earth_program(void)
@@ -2818,47 +2993,28 @@ static bool nw_earth_program(void)
     if (nw_earth_gl.prog || nw_earth_gl.failed) {
         return nw_earth_gl.prog != 0;
     }
-    GLuint vs = nw_xf_shader(GL_VERTEX_SHADER,
-                             "#version 330 core\nout vec2 ndc;\nvoid main() {\n"
-                             "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                             "    ndc = p * 2.0 - 1.0;\n    gl_Position = vec4(ndc, 0.0, 1.0);\n}\n");
-    GLuint fs = nw_be_file_shader(GL_FRAGMENT_SHADER, "earth.frag.glsl");
-    if (vs && fs) {
-        GLuint pr = glCreateProgram();
-        glAttachShader(pr, vs);
-        glAttachShader(pr, fs);
-        glLinkProgram(pr);
-        GLint ok = 0;
-        glGetProgramiv(pr, GL_LINK_STATUS, &ok);
-        if (ok) {
-            nw_earth_gl.prog = pr;
-            nw_earth_gl.lv = glGetUniformLocation(pr, "u_lv");
-            nw_earth_gl.inv = glGetUniformLocation(pr, "u_inv");
-            nw_earth_gl.c = glGetUniformLocation(pr, "u_c");
-            nw_earth_gl.e = glGetUniformLocation(pr, "u_e");
-            nw_earth_gl.rot = glGetUniformLocation(pr, "u_rot");
-            nw_earth_gl.pass = glGetUniformLocation(pr, "u_pass");
-            nw_earth_gl.map = glGetUniformLocation(pr, "u_map");
-            nw_earth_gl.mask = glGetUniformLocation(pr, "u_mask");
-            nw_earth_gl.txt = glGetUniformLocation(pr, "u_txt");
-            nw_earth_gl.arc = glGetUniformLocation(pr, "u_arc");
-            nw_earth_gl.ty = glGetUniformLocation(pr, "u_ty");
-            nw_earth_gl.tkey = glGetUniformLocation(pr, "u_tkey");
-            nw_earth_gl.look = glGetUniformLocation(pr, "u_look");
-            nw_earth_gl.cam = glGetUniformLocation(pr, "u_cam");
-            nw_earth_gl.cap = glGetUniformLocation(pr, "u_cap");
-        } else {
-            nw_gl_colour_delete(pr);
-        }
+    GLuint pr = nw_be_view_program(NULL, "earth.frag.glsl", NULL);
+    nw_earth_gl.failed = pr == 0;
+    if (!pr) {
+        return false;
     }
-    if (vs) {
-        glDeleteShader(vs);
-    }
-    if (fs) {
-        glDeleteShader(fs);
-    }
-    nw_earth_gl.failed = nw_earth_gl.prog == 0;
-    return nw_earth_gl.prog != 0;
+    nw_earth_gl.prog = pr;
+    nw_earth_gl.lv = glGetUniformLocation(pr, "u_lv");
+    nw_earth_gl.inv = glGetUniformLocation(pr, "u_inv");
+    nw_earth_gl.c = glGetUniformLocation(pr, "u_c");
+    nw_earth_gl.e = glGetUniformLocation(pr, "u_e");
+    nw_earth_gl.rot = glGetUniformLocation(pr, "u_rot");
+    nw_earth_gl.pass = glGetUniformLocation(pr, "u_pass");
+    nw_earth_gl.map = glGetUniformLocation(pr, "u_map");
+    nw_earth_gl.mask = glGetUniformLocation(pr, "u_mask");
+    nw_earth_gl.txt = glGetUniformLocation(pr, "u_txt");
+    nw_earth_gl.arc = glGetUniformLocation(pr, "u_arc");
+    nw_earth_gl.ty = glGetUniformLocation(pr, "u_ty");
+    nw_earth_gl.tkey = glGetUniformLocation(pr, "u_tkey");
+    nw_earth_gl.look = glGetUniformLocation(pr, "u_look");
+    nw_earth_gl.cam = glGetUniformLocation(pr, "u_cam");
+    nw_earth_gl.cap = glGetUniformLocation(pr, "u_cap");
+    return true;
 }
 
 /* An RGBA image into tex the first time it comes: linear, wrapping across (wrap) or clamped. */
@@ -2885,7 +3041,7 @@ static void nw_earth_upload(GLuint *tex, const uint8_t **had, const uint8_t *px,
     *had = px;
 }
 
-/* The film earth and its halo (nw_earth_fs), its images uploaded the first time they come; on units 5, 6 and 7,
+/* The film earth and its halo (shaders/earth.frag.glsl), its images uploaded the first time they come; on units 5, 6 and 7,
    given back. */
 static void nw_earth_draw(const NwClouds *k, const float lv[16], const float inv[16])
 {
@@ -2949,42 +3105,83 @@ static void nw_earth_draw(const NwClouds *k, const float lv[16], const float inv
     glActiveTexture((GLenum)unit);
 }
 
-static bool nw_clouds_program(void)
+static bool nw_clouds_program(int which)
 {
-    if (nw_clouds_gl.prog || nw_clouds_gl.failed) {
-        return nw_clouds_gl.prog != 0;
+    static const char *const defines[NW_CLOUDS_PROGRAMS] = { NULL, "CLOUDS_SMALL", "CLOUDS_OVER" };
+    NwCloudsProgram *g = &nw_clouds_gl[which];
+    if (g->prog || g->failed) {
+        return g->prog != 0;
     }
-    GLuint vs = nw_xf_shader(GL_VERTEX_SHADER,
-                             "#version 330 core\nout vec2 ndc;\nvoid main() {\n"
-                             "    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
-                             "    ndc = p * 2.0 - 1.0;\n    gl_Position = vec4(ndc, 0.0, 1.0);\n}\n");
-    GLuint fs = nw_be_file_shader(GL_FRAGMENT_SHADER, "clouds.frag.glsl");
-    if (vs && fs) {
-        GLuint pr = glCreateProgram();
-        glAttachShader(pr, vs);
-        glAttachShader(pr, fs);
-        glLinkProgram(pr);
-        GLint ok = 0;
-        glGetProgramiv(pr, GL_LINK_STATUS, &ok);
-        if (ok) {
-            nw_clouds_gl.prog = pr;
-            nw_clouds_gl.lv = glGetUniformLocation(pr, "u_lv");
-            nw_clouds_gl.inv = glGetUniformLocation(pr, "u_inv");
-            nw_clouds_gl.c = glGetUniformLocation(pr, "u_c");
-            nw_clouds_gl.r = glGetUniformLocation(pr, "u_r");
-            nw_clouds_gl.sun = glGetUniformLocation(pr, "u_sun");
-        } else {
-            nw_gl_colour_delete(pr);
+    GLuint pr = nw_be_view_program(NULL, "clouds.frag.glsl", defines[which]);
+    g->failed = pr == 0;
+    if (!pr) {
+        return false;
+    }
+    g->prog = pr;
+    g->lv = glGetUniformLocation(pr, "u_lv");
+    g->inv = glGetUniformLocation(pr, "u_inv");
+    g->c = glGetUniformLocation(pr, "u_c");
+    g->r = glGetUniformLocation(pr, "u_r");
+    g->sun = glGetUniformLocation(pr, "u_sun");
+    nw_gl_colour_use(pr);
+    glUniform1i(glGetUniformLocation(pr, "u_small"), NW_SMALL_UNIT);
+    return true;
+}
+
+static void nw_be_small_free(void)
+{
+    glDeleteVertexArrays(1, &nw_sky_stars.vao);
+    glDeleteBuffers(1, &nw_sky_stars.vbo);
+    SDL_zero(nw_sky_stars);
+    nw_pctarget_free(&nw_sky_small.t);
+    nw_pctarget_free(&nw_clouds_small.t);
+}
+
+static void nw_clouds_pass(int which, const NwClouds *k, const float lv[16], const float inv[16])
+{
+    const NwCloudsProgram *g = &nw_clouds_gl[which];
+    nw_gl_colour_use(g->prog);
+    glUniformMatrix4fv(g->lv, 1, GL_FALSE, lv);
+    glUniformMatrix4fv(g->inv, 1, GL_FALSE, inv);
+    glUniform4fv(g->c, 1, (const float[4]){ k->centre[0], k->centre[1], k->centre[2], k->r_earth });
+    glUniform4fv(g->r, 1, (const float[4]){ k->r_in, k->r_out, k->time, k->opacity });
+    glUniform4fv(g->sun, 1, (const float[4]){ k->sun[0], k->sun[1], k->sun[2], 0 });
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+/* The part of the view a sphere covers (its box's corners), as the scissor: these passes are triangles over the
+   whole view, and outside it each pixel only finds that its ray misses. The whole view when it reaches behind the
+   camera. False: none of it is in the view. */
+static bool nw_be_bound(const float lv[16], const float centre[3], float radius, const int vp[4])
+{
+    float lo[2] = { 1, 1 }, hi[2] = { -1, -1 };
+    for (int i = 0; i < 8; i++) {
+        float p[3], c[4];
+        for (int k = 0; k < 3; k++) {
+            p[k] = centre[k] + ((i >> k) & 1 ? radius : -radius);
+        }
+        for (int k = 0; k < 4; k++) {
+            c[k] = p[0] * lv[k] + p[1] * lv[4 + k] + p[2] * lv[8 + k] + lv[12 + k];
+        }
+        if (c[3] <= 1e-4f) {
+            glScissor(vp[0], vp[1], vp[2], vp[3]);
+            return true;
+        }
+        for (int k = 0; k < 2; k++) {
+            lo[k] = SDL_min(lo[k], c[k] / c[3]);
+            hi[k] = SDL_max(hi[k], c[k] / c[3]);
         }
     }
-    if (vs) {
-        glDeleteShader(vs);
+    int at[2], to[2];
+    for (int k = 0; k < 2; k++) {
+        at[k] = SDL_max((int)SDL_floorf((lo[k] * 0.5f + 0.5f) * (float)vp[2 + k]) - 1, 0);
+        to[k] = SDL_min((int)SDL_ceilf((hi[k] * 0.5f + 0.5f) * (float)vp[2 + k]) + 1, vp[2 + k]);
     }
-    if (fs) {
-        glDeleteShader(fs);
+    if (at[0] >= to[0] || at[1] >= to[1]) {
+        return false;
     }
-    nw_clouds_gl.failed = nw_clouds_gl.prog == 0;
-    return nw_clouds_gl.prog != 0;
+    glScissor(vp[0] + at[0], vp[1] + at[1], to[0] - at[0], to[1] - at[1]);
+    return true;
 }
 
 /* m's inverse (4 x 4, Gauss-Jordan); false when singular. */
@@ -3033,10 +3230,58 @@ static bool nw_inverse4(const float m[16], float out[16])
     return true;
 }
 
+/* The same for the passers-by (fx.frag.glsl): each comet's and star's way from its head to its tail's end, with room for
+   its glow until that fades out. */
+static bool nw_fx_bound(const NwClouds *k, const float lv[16], const int vp[4])
+{
+    float lo[2] = { (float)vp[2], (float)vp[3] }, hi[2] = { 0, 0 };
+    for (int i = 0; i < 4; i++) {
+        const float *f = k->fx[i];
+        int kind = (int)f[0];
+        if (kind == 0) {
+            continue;
+        }
+        float at[2][2], size = 0, back = f[1] * (kind == 1 ? 30.0f : 12.0f);
+        bool whole = kind != 1 && kind != 2;
+        for (int e = 0; e < 2 && !whole; e++) {
+            float p[3], c[4];
+            for (int j = 0; j < 3; j++) {
+                p[j] = f[2 + j] - (e ? f[5 + j] * back : 0.0f);
+            }
+            for (int j = 0; j < 4; j++) {
+                c[j] = p[0] * lv[j] + p[1] * lv[4 + j] + p[2] * lv[8 + j] + lv[12 + j];
+            }
+            whole = c[3] <= 1e-4f;
+            at[e][0] = (c[0] / c[3] * 0.5f + 0.5f) * (float)vp[2];
+            at[e][1] = (c[1] / c[3] * 0.5f + 0.5f) * (float)vp[3];
+            size = e ? size : f[1] * (float)vp[3] * 0.65f / c[3]; /* the shader's spx */
+        }
+        if (whole) {
+            glScissor(vp[0], vp[1], vp[2], vp[3]);
+            return true;
+        }
+        float room = 4.5f * SDL_max(2.0f, 3.0f * size) + 2.0f;
+        for (int j = 0; j < 2; j++) {
+            lo[j] = SDL_min(lo[j], SDL_min(at[0][j], at[1][j]) - room);
+            hi[j] = SDL_max(hi[j], SDL_max(at[0][j], at[1][j]) + room);
+        }
+    }
+    int from[2], to[2];
+    for (int j = 0; j < 2; j++) {
+        from[j] = (int)SDL_clamp(lo[j], 0.0f, (float)vp[2 + j]);
+        to[j] = (int)SDL_clamp(hi[j] + 1.0f, 0.0f, (float)vp[2 + j]);
+    }
+    if (from[0] >= to[0] || from[1] >= to[1]) {
+        return false;
+    }
+    glScissor(vp[0] + from[0], vp[1] + from[1], to[0] - from[0], to[1] - from[1]);
+    return true;
+}
+
 static void nw_clouds_draw(const NwPacket *p, const NwCmd *c)
 {
     const NwClouds *k = &nw_clouds_frame;
-    if (!k->on || c->view >= p->nviews || !nw_clouds_program()) {
+    if (!k->on || c->view >= p->nviews) {
         return;
     }
     float lv[16], inv[16];
@@ -3045,6 +3290,9 @@ static void nw_clouds_draw(const NwPacket *p, const NwCmd *c)
         return;
     }
     GLint blend, depth, scissor, stencil, prog, vao, dmask, dfunc, src_rgb, dst_rgb, src_a, dst_a, eq_rgb, eq_a;
+    GLint vp[4], box[4];
+    glGetIntegerv(NW_XF_VIEWPORT, vp);
+    glGetIntegerv(0x0C10 /* GL_SCISSOR_BOX */, box);
     glGetIntegerv(GL_BLEND, &blend);
     glGetIntegerv(GL_DEPTH_TEST, &depth);
     glGetIntegerv(GL_SCISSOR_TEST, &scissor);
@@ -3062,7 +3310,7 @@ static void nw_clouds_draw(const NwPacket *p, const NwCmd *c)
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
-    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_SCISSOR_TEST);
     glDisable(GL_STENCIL_TEST);
     glEnable(GL_BLEND);
     glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
@@ -3072,35 +3320,41 @@ static void nw_clouds_draw(const NwPacket *p, const NwCmd *c)
         glGenVertexArrays(1, &nw_xf.vao);
     }
     glBindVertexArray(nw_xf.vao);
-    nw_earth_draw(k, lv, inv);
+    if (nw_be_bound(lv, k->centre, SDL_max(k->r_earth * 1.6f, k->film_r), vp)) { /* the halo ends 0.6 of it out */
+        nw_earth_draw(k, lv, inv);
+    }
     bool any = false;
     for (int i = 0; i < 4; i++) {
         any |= k->fx[i][0] > 0.5f;
     }
-    if (any && nw_fx_program()) {
-        GLint vpx[4];
-        glGetIntegerv(NW_XF_VIEWPORT, vpx);
-        float vp[4] = { (float)vpx[2], (float)vpx[3], k->time, 0.0f };
+    if (any && nw_fx_program() && nw_fx_bound(k, lv, vp)) {
+        float size[4] = { (float)vp[2], (float)vp[3], k->time, 0.0f };
         nw_gl_colour_use(nw_fx_gl.prog);
         glUniformMatrix4fv(nw_fx_gl.lv, 1, GL_FALSE, lv);
         glUniform4fv(nw_fx_gl.fx, 8, &k->fx[0][0]);
-        glUniform4fv(nw_fx_gl.vp, 1, vp);
+        glUniform4fv(nw_fx_gl.vp, 1, size);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
-    nw_gl_colour_use(nw_clouds_gl.prog);
-    glUniformMatrix4fv(nw_clouds_gl.lv, 1, GL_FALSE, lv);
-    glUniformMatrix4fv(nw_clouds_gl.inv, 1, GL_FALSE, inv);
-    float cc[4] = { k->centre[0], k->centre[1], k->centre[2], k->r_earth };
-    float rr[4] = { k->r_in, k->r_out, k->time, k->opacity };
-    float ss[4] = { k->sun[0], k->sun[1], k->sun[2], 0.0f };
-    glUniform4fv(nw_clouds_gl.c, 1, cc);
-    glUniform4fv(nw_clouds_gl.r, 1, rr);
-    glUniform4fv(nw_clouds_gl.sun, 1, ss);
-    if (!nw_xf.vao) {
-        glGenVertexArrays(1, &nw_xf.vao);
+    if (k->opacity > 0.0f && nw_be_bound(lv, k->centre, k->r_out, vp)) {
+        if (nw_small_size(&nw_clouds_small, vp[2], vp[3], 4.0f / 3.0f * (float)nw_be.width / 640.0f, NW_CLOUDS_ROWS) &&
+            nw_clouds_program(NW_CLOUDS_SMALL) && nw_clouds_program(NW_CLOUDS_OVER) &&
+            nw_small_begin(&nw_clouds_small, "opening_clouds")) {
+            const int all[4] = { 0, 0, nw_clouds_small.w, nw_clouds_small.h };
+            glEnable(GL_SCISSOR_TEST);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_BLEND);
+            nw_be_bound(lv, k->centre, k->r_out, all);
+            nw_clouds_pass(NW_CLOUDS_SMALL, k, lv, inv);
+            nw_small_end(&nw_clouds_small);
+            glEnable(GL_DEPTH_TEST);
+            glEnable(GL_BLEND);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+            nw_be_bound(lv, k->centre, k->r_out, vp);
+            nw_clouds_pass(NW_CLOUDS_OVER, k, lv, inv);
+        } else if (nw_clouds_program(NW_CLOUDS_WHOLE)) {
+            nw_clouds_pass(NW_CLOUDS_WHOLE, k, lv, inv);
+        }
     }
-    glBindVertexArray(nw_xf.vao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray((GLuint)vao);
     nw_gl_colour_use((GLuint)prog);
     glBlendFuncSeparate((GLenum)src_rgb, (GLenum)dst_rgb, (GLenum)src_a, (GLenum)dst_a);
@@ -3109,6 +3363,7 @@ static void nw_clouds_draw(const NwPacket *p, const NwCmd *c)
     (depth ? glEnable : glDisable)(GL_DEPTH_TEST);
     (scissor ? glEnable : glDisable)(GL_SCISSOR_TEST);
     (stencil ? glEnable : glDisable)(GL_STENCIL_TEST);
+    glScissor(box[0], box[1], box[2], box[3]);
     glDepthFunc((GLenum)dfunc);
     glDepthMask(dmask ? GL_TRUE : GL_FALSE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);

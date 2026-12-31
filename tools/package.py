@@ -23,8 +23,6 @@ import deny_gamedata
 REPO = Path(__file__).resolve().parent.parent
 PREFIX = "crashwoc-nuworld-"
 ROOT = "CrashWOC-NuWorld"
-SHADERS = ("vu.vert.glsl", "vu.frag.glsl", "gem.frag.glsl", "sky.frag.glsl", "clouds.frag.glsl", "earth.frag.glsl",
-           "fx.frag.glsl")
 SYMBOLS = "-symbols"
 RUNTIME = "x64/Microsoft.VC*.CRT"
 WINDOWS = frozenset(("advapi32", "gdi32", "imm32", "kernel32", "ole32", "oleaut32", "powrprof", "setupapi",
@@ -90,6 +88,15 @@ def version(full=False):
     number = re.search(r"^project\(crashwoc-nuworld VERSION ([0-9.]+)", text, re.M).group(1)
     tag = re.search(r'^set\(NUWORLD_TAG "([^"]*)"', text, re.M).group(1)
     return f"{number} {tag}".strip() if full else number
+
+
+def shaders():
+    """The shaders the build puts beside the program (CMakeLists.txt, nw_shader_files)."""
+    listed = re.search(r"^set\(nw_shader_files\s(.*?)\)$", cmake_text(), re.M | re.S).group(1)
+    return tuple(re.findall(r"/assets/shaders/(\S+)", listed))
+
+
+SHADERS = shaders()
 
 
 def fetch_tags():

@@ -23,76 +23,9 @@ bool nw_gl_load(void)
     return ok;
 }
 
-/* All colour programs receive the same output boundary. A physical material can call nw_hdr_output to
-   identify an already-linear result; retail shaders otherwise decode their display-space result here. */
-static const char colour_head[] =
-    "uniform bool nw_hdr;\n"
-    "uniform bool nw_hdr_texture;\n"
-    "bool nw_hdr_written = false;\n"
-    "vec3 nw_hdr_decode(vec3 c) { float m=max(max(c.r,c.g),max(c.b,1.0)); return "
-    "pow(max(c/m,vec3(0)),vec3(2.2))*m; }\n"
-    "vec3 nw_hdr_encode(vec3 c) { float m=max(max(c.r,c.g),max(c.b,1.0)); return "
-    "pow(max(c/m,vec3(0)),vec3(1.0/2.2))*m; }\n"
-    "vec3 nw_hdr_output(vec3 c) { nw_hdr_written=true; return c; }\n"
-    "vec4 nw_hdr_sample(vec4 c) { if(nw_hdr_texture) c.rgb=nw_hdr_encode(c.rgb); return c; }\n"
-    /* The fog a draw takes by its own depth (nw_gl_fog): the scene behind it has its fog already. */
-    "uniform vec4 nw_fog;\n"      /* linear colour; opacity, 0: none */
-    "uniform vec4 nw_fog_ramp;\n" /* near, far, the frame's depth: z scale, z offset */
-    "uniform vec4 nw_fog_how;\n"  /* model (1 cosine, 2 exponential, 3 the game's cosine), density, the clear's floor and cut (0: none) */
-    "uniform mat4 nw_fog_inv;\n"  /* exponential: clip space to the world */
-    "uniform vec4 nw_fog_view;\n" /* exponential: the view in the target, x y width height */
-    "uniform int nw_fog_kind;\n"  /* how this draw blends: 0 no fog, 1 over, 2 added, 3 by its alpha alone */
-    "float nw_fog_amount() {\n"
-    "  if (nw_fog.a <= 0.0) return 0.0;\n"
-    "  float d = gl_FragCoord.z, a;\n"
-    "  if (nw_fog_how.x == 2.0) {\n"
-    "    vec4 at = nw_fog_inv * vec4((gl_FragCoord.xy - nw_fog_view.xy) / nw_fog_view.zw * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);\n"
-    "    a = 1.0 - exp(-nw_fog_how.y * distance(at.xyz / at.w, nw_fog_inv[2].xyz / nw_fog_inv[2].w));\n"
-    "  } else {\n"
-    "    float z = nw_fog_ramp.z / max((1.0 - d) * 8388607.0 - nw_fog_ramp.w, 1e-6);\n"
-    /* The game's own curve (3) and, on an 8-bit target, its steps: pcfog.frag.glsl's pc_fog_cosine, pc_fog_steps. */
-    "    float q = clamp((z - nw_fog_ramp.x) / (nw_fog_ramp.y - nw_fog_ramp.x), 0.0, 1.0);\n"
-    "    bool game = nw_fog_how.x == 3.0;\n"
-    "    a = 0.5 * (1.0 - cos(3.14159265358979 * q));\n"
-    "    if (game && !nw_hdr) a = floor(floor(a * 128.0 + 1.0 / 65536.0) * 510.0 / 256.0) / 255.0;\n"
-    "    if (nw_fog_how.z > 0.0) {\n"
-    "      if (a < 128.0 / 255.0 && z >= nw_fog_how.z) a = 128.0 / 255.0;\n"
-    "      else if (a >= 128.0 / 255.0 && z <= nw_fog_how.w) a = 0.0;\n"
-    "    }\n"
-    "    if (game && !nw_hdr) {\n"
-    "      float o = floor(nw_fog.a * 16384.0 / 255.0 + 1.0 / 64.0);\n"
-    "      return min(floor(o * floor(a * 255.0 + 0.5) / 128.0 + 1.0 / 1024.0), 255.0) / 128.0;\n"
-    "    }\n"
-    "  }\n"
-    "  return nw_fog.a * a;\n"
-    "}\n"
-    "vec3 nw_fog_colour() { return nw_hdr ? nw_fog.rgb : nw_hdr_encode(nw_fog.rgb); }\n"
-    /* A colour read from the scene behind this fragment, in the target's own space, as it was before the fog
-       between here and the eye: the fragment's own fog gives it back. */
-    "vec3 nw_fog_behind(vec3 c) {\n"
-    "  if (nw_fog_kind == 0) return c;\n"
-    "  float t = 1.0 - nw_fog_amount();\n"
-    "  if (t >= 1.0) return c;\n"
-    "  vec3 f = nw_fog_colour();\n"
-    "  c = max(f + (c - f) / max(t, 1.0 / 64.0), vec3(0.0));\n"
-    "  return nw_hdr ? c : min(c, vec3(1.0));\n"
-    "}\n"
-    "vec4 nw_fog_over(vec4 c) {\n"
-    "  if (nw_fog_kind == 0 || nw_fog_kind == 4 || nw_fog.a <= 0.0) return c;\n"
-    "  float a = nw_fog_amount();\n"
-    /* Only its alpha weighs what is behind, which has its fog on it: what the weighing takes of that fog is the
-       colour the blend adds (nw_gl_fog_draw). Behind kept by one less the alpha (3), or by the alpha (5). */
-    "  if (nw_fog_kind == 3) { c.rgb = nw_fog_colour() * (a * min(c.a, 1.0)); return c; }\n"
-    "  if (nw_fog_kind == 5) { c.rgb = nw_fog_colour() * (a * (1.0 - min(c.a, 1.0))); return c; }\n"
-    /* The fog alone, for a blend that keeps the larger (nw_gl_fog_floor). */
-    "  if (nw_fog_kind == 6) { c.rgb = nw_fog_colour() * a; return c; }\n"
-    "  if (a <= 0.0) return c;\n"
-    "  if (!nw_hdr) c.rgb = clamp(c.rgb, vec3(0.0), vec3(1.0));\n"
-    "  if (nw_fog_kind == 1) c.rgb = mix(c.rgb, nw_fog_colour(), a);\n"
-    "  else c.rgb *= 1.0 - a;\n"
-    "  return c;\n"
-    "}\n"
-    "#define main nw_colour_material\n";
+/* Every colour program's fragment shader has colour.glsl after its #version line: read once, from shaders/ beside the
+   executable, at the first of them. NULL: not read. */
+static char *colour_head;
 static bool colour_linear;
 static struct {
     GLuint program;
@@ -117,6 +50,22 @@ void nw_gl_colour_reset(void)
     colour_fog_state = 0;
     colour_current = 0;
     SDL_memset(&colour_floor, 0, sizeof(colour_floor));
+    SDL_free(colour_head);
+    colour_head = NULL;
+}
+
+static bool colour_load(void)
+{
+    const char *base = colour_head ? NULL : SDL_GetBasePath();
+    char *path = NULL;
+    if (base && SDL_asprintf(&path, "%sshaders/colour.glsl", base) >= 0) {
+        colour_head = SDL_LoadFile(path, NULL);
+    }
+    if (!colour_head) {
+        nw_log_error(NW_LOG_GL, "%s: %s", path ? path : "colour.glsl", SDL_GetError());
+    }
+    SDL_free(path);
+    return colour_head != NULL;
 }
 
 bool nw_gl_colour_is_linear(void) { return colour_linear; }
@@ -220,6 +169,9 @@ void nw_gl_colour_source(GLuint shader, GLenum type, GLsizei count, const GLchar
     char *line = SDL_strchr(text, '\n');
     if (!output || !line) {
         glShaderSource(shader, 1, (const GLchar *const *)&text, NULL);
+    } else if (!colour_load()) {
+        static const GLchar *const missing = "#version 330 core\n#error shaders/colour.glsl is missing\n";
+        glShaderSource(shader, 1, &missing, NULL); /* the caller finds why in the compiler's log */
     } else {
         char tail[256];
         SDL_snprintf(tail, sizeof(tail),

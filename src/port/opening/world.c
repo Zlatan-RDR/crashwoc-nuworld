@@ -106,14 +106,20 @@ bool nw_opening_clouds_on(void)
            ((cutmovie == 0 && (nw_op.swapped || nw_op.switched)) || (nw_intro.on && cutmovie == 1 && cutworldix == 0));
 }
 
+/* The title's sky is up, or the intro's shot that carries it on: from here its passers-by and flyers come, their clock
+   from the switch to it (passers_from). */
+bool nw_opening_sky_open(void)
+{
+    return nw_op.switched || nw_intro.on;
+}
+
 /* The sky's passers-by (opening.txt's passer lines), each on its own round: where the title's camera (station.cut's
    first) shows its way across (x, y of 640 x 512, from and to), how far, how big, how long it takes and how often it
    comes (seconds). */
-
 void nw_opening_passers(NwClouds *k)
 {
     SDL_memset(k->fx, 0, sizeof(k->fx));
-    if (nw_opening.passers == 0 || !nw_op.have_station_cam) {
+    if (nw_opening.passers == 0 || !nw_opening_sky_open() || !nw_op.have_station_cam) {
         return;
     }
     float t = (float)(nw_op.sky_frames - nw_op.passers_from) / 60.0f; /* from the station's arrival */

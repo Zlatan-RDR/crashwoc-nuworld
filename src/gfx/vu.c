@@ -21,9 +21,10 @@ static struct {
     { "vu.vert.glsl", NULL, 0 },
     { "vu.frag.glsl", NULL, 0 },
     { "gem.frag.glsl", NULL, 0 },
+    { "silhouette.frag.glsl", NULL, 0 },
 };
 
-enum { NW_VU_SOURCE_VS, NW_VU_SOURCE_FS, NW_VU_SOURCE_GEM };
+enum { NW_VU_SOURCE_VS, NW_VU_SOURCE_FS, NW_VU_SOURCE_GEM, NW_VU_SOURCE_SILHOUETTE };
 
 static bool nw_vu_load_sources(void)
 {
@@ -67,9 +68,8 @@ static NwVuState nw_vu_variants[5][NW_VU_PROGRAMS];
 static NwVuState *nw_vu[NW_VU_PROGRAMS];
 static NwTexFilter nw_vu_filter_mode;
 
-/* text (size bytes, NUL-terminated when size is 0) under the program's defines; name for the error. */
-static GLuint nw_vu_shader_text(GLenum type, NwVuProgram program, const char *name, const char *text, size_t size,
-                                bool effects, bool ats, bool grass)
+/* A source (NW_VU_SOURCE_*) under the program's defines. */
+static GLuint nw_vu_shader(GLenum type, NwVuProgram program, size_t source, bool effects, bool ats, bool grass)
 {
     static const char *const names[NW_VU_PROGRAMS] = { "TRIC",    "TRICU", "TRICA", "TRICDV",  "FACEON",
                                                        "FACEY",   "SKIN",  "TRIXUV", "SKINXUV", "PTL",
@@ -84,8 +84,8 @@ static GLuint nw_vu_shader_text(GLenum type, NwVuProgram program, const char *na
                   "#define PROGRAM %d\n#define PARTICLE (PROGRAM == PTL || PROGRAM == PTL_GENERAL)\n"
                   "#define GEMS (PROGRAM == GEM || PROGRAM == SKNGEM)\n#define EFFECTS %d\n#define ATS %d\n#define GRASS_BATCH %d\n",
                  (int)program, effects, ats, grass && type == GL_VERTEX_SHADER ? NW_VU_GRASS_BATCH : 0);
-    const GLchar *parts[] = { head, text };
-    const GLint lengths[] = { -1, size ? (GLint)size : -1 };
+    const GLchar *parts[] = { head, nw_vu_sources[source].text };
+    const GLint lengths[] = { -1, (GLint)nw_vu_sources[source].size };
     GLuint s = glCreateShader(type);
     GLint ok = 0;
     nw_gl_colour_source(s, type, 2, parts, lengths);
@@ -94,17 +94,11 @@ static GLuint nw_vu_shader_text(GLenum type, NwVuProgram program, const char *na
     if (!ok) {
         char log[1024] = "";
         glGetShaderInfoLog(s, sizeof(log), NULL, log);
-        SDL_SetError("vu: %s (%s): %s", name, names[program], log);
+        SDL_SetError("vu: %s (%s): %s", nw_vu_sources[source].name, names[program], log);
         glDeleteShader(s);
         return 0;
     }
     return s;
-}
-
-static GLuint nw_vu_shader(GLenum type, NwVuProgram program, size_t source, bool effects, bool ats, bool grass)
-{
-    return nw_vu_shader_text(type, program, nw_vu_sources[source].name, nw_vu_sources[source].text,
-                             nw_vu_sources[source].size, effects, ats, grass);
 }
 
 static bool nw_vu_link(NwVuProgram program, bool effects, bool ats, bool grass)
@@ -190,13 +184,6 @@ static bool nw_vu_link(NwVuProgram program, bool effects, bool ats, bool grass)
     return true;
 }
 
-static const char nw_vu_silhouette_fs[] =
-    "out vec4 o_col;\n"
-    "void main()\n"
-    "{\n"
-    "    o_col = vec4(1.0, 1.0, 1.0, 0.25);\n"
-    "}\n";
-
 static struct {
     GLuint prog;
     GLint lv, joints, blend;
@@ -206,7 +193,7 @@ static bool nw_vu_silhouette_link(bool skin)
 {
     NwVuProgram program = skin ? NW_VU_SKIN : NW_VU_TRICU;
     GLuint vs = nw_vu_shader(GL_VERTEX_SHADER, program, NW_VU_SOURCE_VS, false, false, false);
-    GLuint fs = vs ? nw_vu_shader_text(GL_FRAGMENT_SHADER, program, "silhouette", nw_vu_silhouette_fs, 0, false, false, false)
+    GLuint fs = vs ? nw_vu_shader(GL_FRAGMENT_SHADER, program, NW_VU_SOURCE_SILHOUETTE, false, false, false)
                    : 0;
     if (!fs) {
         glDeleteShader(vs);

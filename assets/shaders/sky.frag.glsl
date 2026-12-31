@@ -1,9 +1,19 @@
 #version 330 core
+/* Built four ways by the renderer (gfx/backend.c): SKY_NEBULA draws the nebula alone, small, SKY_OVER lays that picture
+   over the frame, and SKY_STAR draws one star over it, in a square just large enough, for each star there is (the
+   renderer finds them once, as stars() finds them here for every pixel). With none of these, all of it at once. */
 uniform vec4 uright, uup, ufwd;
 vec3 right, up;
 uniform vec4 lens; /* tan x, tan y, time, 0 */
 uniform vec4 uband; /* where the nebula gathers */
 in vec2 uv; out vec4 colour;
+#ifdef SKY_OVER
+uniform sampler2D unebula;
+#endif
+#ifdef SKY_STAR
+flat in vec4 vstar; /* its direction in the stars' field, which field (0 the small ones, 1 the bright ones) */
+flat in vec2 vlook; /* how bright, which tint */
+#endif
 float h31(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yzx + 33.33);
     return fract((p.x + p.y) * p.z); }
 vec3 h33(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33);
@@ -13,27 +23,43 @@ float vnoise(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 *
                mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z); }
 float fbm(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + 7.1; a *= 0.5; }
     return s; }
-vec3 stars(vec3 d, float scale, float density, float rpx, float bright, float glint, float t) {
-    float px = lens.w; vec3 p = d * scale, c = floor(p); vec3 acc = vec3(0.0);
+/* The light of the star at sp on d: rpx its size and glint its cross in the frame's pixels; look its cell's numbers. */
+vec3 star(vec3 d, vec3 sp, vec2 look, float rpx, float bright, float glint, float t) {
+    float px = lens.w, a = acos(clamp(dot(d, sp), -1.0, 1.0));
+    if (a > 40.0 * px) return vec3(0.0);
+    float tw = 0.7 + 0.3 * sin(t * (1.2 + 2.5 * look.x) + 6.28 * look.y);
+    float b = bright * (0.35 + 0.65 * look.x * look.x) * tw;
+    vec3 tint = mix(vec3(0.70, 0.82, 1.0), vec3(1.0, 0.88, 0.70), look.y);
+    float rad = rpx * (0.7 + 0.6 * look.x) * px;
+    vec3 acc = tint * b * smoothstep(rad, rad * 0.25, a);
+    if (glint > 0.0 && look.x > 0.75) { /* a bright one: a soft halo and a cartoon cross */
+        vec3 o = d - sp; float ox = abs(dot(o, right)) / px, oy = abs(dot(o, up)) / px;
+        float len = glint * (6.0 + 10.0 * look.x);
+        float cross = smoothstep(0.9, 0.0, oy) * pow(max(0.0, 1.0 - ox / len), 2.0) +
+                      smoothstep(0.9, 0.0, ox) * pow(max(0.0, 1.0 - oy / len), 2.0);
+        acc += tint * tw * (0.9 * cross + 0.35 * exp(-a / (3.0 * px)));
+    }
+    return acc; }
+/* The two fields of stars. */
+vec3 star_small(vec3 d, vec3 sp, vec2 look, float t) { return star(d, sp, look, 1.2, 0.75, 0.0, t); }
+vec3 star_bright(vec3 d, vec3 sp, vec2 look, float t) { return star(d, sp, look, 1.8, 1.10, 0.45, t * 0.8); }
+/* A field's stars round d: one in some of the cells of a grid of scale to the radius (density of them), where the
+   renderer's nw_sky_field looks for them too. */
+vec3 stars(vec3 d, float scale, float density, bool bright, float t) {
+    vec3 c = floor(d * scale); vec3 acc = vec3(0.0);
     for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
         vec3 cell = c + vec3(x, y, z); vec3 r = h33(cell);
         if (r.x > density) continue;
         vec3 sp = normalize(cell + 0.2 + 0.6 * h33(cell + 17.0));
-        float a = acos(clamp(dot(d, sp), -1.0, 1.0));
-        if (a > 40.0 * px) continue;
-        float tw = 0.7 + 0.3 * sin(t * (1.2 + 2.5 * r.y) + 6.28 * r.z);
-        float b = bright * (0.35 + 0.65 * r.y * r.y) * tw;
-        vec3 tint = mix(vec3(0.70, 0.82, 1.0), vec3(1.0, 0.88, 0.70), r.z);
-        float rad = rpx * (0.7 + 0.6 * r.y) * px;
-        acc += tint * b * smoothstep(rad, rad * 0.25, a);
-        if (glint > 0.0 && r.y > 0.75) { /* a bright one: a soft halo and a cartoon cross */
-            vec3 o = d - sp; float ox = abs(dot(o, right)) / px, oy = abs(dot(o, up)) / px;
-            float len = glint * (6.0 + 10.0 * r.y);
-            float cross = smoothstep(0.9, 0.0, oy) * pow(max(0.0, 1.0 - ox / len), 2.0) +
-                          smoothstep(0.9, 0.0, ox) * pow(max(0.0, 1.0 - oy / len), 2.0);
-            acc += tint * tw * (0.9 * cross + 0.35 * exp(-a / (3.0 * px)));
-        } }
+        acc += bright ? star_bright(d, sp, r.yz, t) : star_small(d, sp, r.yz, t);
+    }
     return acc; }
+vec3 star_turn(vec3 d, float t) { /* the field turns slowly against the nebula */
+    float a = t * 0.0025, ca = cos(a), sa = sin(a);
+    return vec3(ca * d.x + sa * d.z, d.y, -sa * d.x + ca * d.z); }
+vec3 star_field(vec3 d, float t) {
+    vec3 sd = star_turn(d, t);
+    return stars(sd, 150.0, 0.0035, false, t) + stars(sd, 60.0, 0.0030, true, t); }
 vec3 nebula(vec3 d, float t) {
     vec3 b = normalize(uband.xyz);
     vec3 bx = normalize(cross(b, vec3(0.0, 1.0, 0.0)) + vec3(1e-4)); vec3 by = cross(bx, b);
@@ -51,14 +77,19 @@ vec3 nebula(vec3 d, float t) {
     vec3 c = mix(deep, mid, smoothstep(0.3, 0.8, w.x)) * dens;
     c += pale * core * 0.45 + pale * lit * dens * 0.55;
     c += vec3(0.16, 0.10, 0.34) * smoothstep(0.62, 0.9, w.y) * dens * 0.35;
-    float a = t * 0.0025, ca = cos(a), sa = sin(a);
-    vec3 sd = vec3(ca * d.x + sa * d.z, d.y, -sa * d.x + ca * d.z);
-    c += stars(sd, 150.0, 0.0035, 1.2, 0.75, 0.0, t);
-    c += stars(sd, 60.0, 0.0030, 1.8, 1.10, 0.45, t * 0.8);
     return c; }
 void main() {
     vec2 n = uv * 2.0 - 1.0;
     right = uright.xyz; up = uup.xyz;
     vec3 d = normalize(ufwd.xyz + n.x * lens.x * right + n.y * lens.y * up);
-    colour = vec4(nebula(d, lens.z), 1.0);
+#if defined(SKY_NEBULA)
+    colour = vec4(nw_hdr_output(nebula(d, lens.z)), 1.0); /* as it is, whatever the frame holds */
+#elif defined(SKY_OVER)
+    colour = vec4(texture(unebula, uv).rgb, 1.0);
+#elif defined(SKY_STAR)
+    vec3 sd = star_turn(d, lens.z);
+    colour = vec4(vstar.w > 0.5 ? star_bright(sd, vstar.xyz, vlook, lens.z) : star_small(sd, vstar.xyz, vlook, lens.z), 1.0);
+#else
+    colour = vec4(nebula(d, lens.z) + star_field(d, lens.z), 1.0);
+#endif
 }

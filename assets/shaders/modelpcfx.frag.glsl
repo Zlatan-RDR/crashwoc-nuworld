@@ -93,11 +93,21 @@ float fx_panel_strike(float t, float t1) { return max(fx_strike(0, t, t1).x, fx_
 vec4 fx_vortex(vec4 v)
 {
     float t = u_fx[0].y, fill = u_fx[0].z;
+    float px = length(fwidth(v_disc.xy)); /* before any pixel leaves */
+    if (fill <= 0.0) {
+        return vec4(0.0); /* no water yet */
+    }
     float a = atan(v_disc.y, v_disc.x) / TAU;
     float rho = length(v_disc.xy);
     float depth = clamp(v_disc.z, 0.0, 1.0); /* 0 the rim, 1 the drain */
     float lr = log(max(rho, 0.01));
     vec2 h = fx_water(a, lr, t);
+    /* forming: in from the rim along the arms, foamy and see-through until it settles */
+    float edge = 1.0 - fill * 1.4;
+    float water = smoothstep(edge, edge + 0.1, 1.0 - depth + 0.25 * (h.x - 0.5));
+    if (water <= 0.0) {
+        return vec4(0.0);
+    }
     /* the slope across and along the arms, for the light */
     const float e = 0.003;
     vec2 ha = fx_water(a + e, lr, t), hr = fx_water(a, lr + 0.02, t);
@@ -112,7 +122,7 @@ vec4 fx_vortex(vec4 v)
     col = mix(col, pale, smoothstep(0.45, 0.85, h.x) * 0.75 * smoothstep(0.04, 0.25, rho));
     col *= 0.6 + 0.8 * lit;
     /* Fade crests near the drain when they become narrower than a pixel. */
-    float px = length(fwidth(v_disc.xy)) / max(rho, 0.01) * 3.0;
+    px *= 3.0 / max(rho, 0.01);
     float sharp = smoothstep(0.5, 0.15, px) * smoothstep(0.07, 0.3, rho);
     col = mix(col, vec3(0.9, 0.96, 1.0), clamp(h.y * 0.9, 0.0, 1.0) * mix(1.0, 0.55, depth) * sharp);
     col += vec3(0.85, 0.95, 1.0) * pow(lit, 8.0) * 0.6;
@@ -120,18 +130,25 @@ vec4 fx_vortex(vec4 v)
     col *= mix(0.3, 1.0, smoothstep(0.0, 0.3, rho));
     float rr = 1.0 - depth; /* 0 the drain, 1 the rim */
     /* clouds swept round in it (u_fx[2].w): soft white wisps along the arms */
-    float cl = fx_fbm(vec2(a * 6.0 + 0.35 * lr - 0.05 * t, lr * 1.6 + 0.12 * t), 6.0);
-    col = mix(col, vec3(0.9, 0.94, 1.0), smoothstep(0.52, 0.8, cl) * smoothstep(0.2, 0.5, rr) * FADE(0.75, 1.0, rr) * 0.55 * u_fx[2].w);
+    float swept = smoothstep(0.2, 0.5, rr) * FADE(0.75, 1.0, rr) * 0.55 * u_fx[2].w;
+    float cl = swept > 0.0 ? fx_fbm(vec2(a * 6.0 + 0.35 * lr - 0.05 * t, lr * 1.6 + 0.12 * t), 6.0) : 0.0;
+    col = mix(col, vec3(0.9, 0.94, 1.0), smoothstep(0.52, 0.8, cl) * swept);
     /* Splashes (u_fx[3].x): expanding foam and drops toward the panel, lasting about 0.5 s. */
     for (int k = 0; k < 2 && u_fx[3].x > 0.0; k++) {
         float fk = float(k), pr = 3.7 + 1.9 * fk, u = (t + fk * 1.9) / pr;
         float cyc = floor(u), ph = (u - cyc) * pr / 0.6;
         float live = step(ph, 1.0) * step(fx_h1(cyc * 11.0 + fk), 0.75);
+        if (live <= 0.0) {
+            continue;
+        }
         float a0 = 0.49 + 0.07 * (fx_h1(cyc * 3.7 + fk) - 0.5), r0 = 0.42 + 0.22 * fx_h1(cyc * 1.3 + fk);
         vec2 c0 = r0 * vec2(cos(a0 * TAU), sin(a0 * TAU));
         vec2 dv = v_disc.xy - c0;
         /* Spiky foam ring, hollowing as it expands, with drops beyond it. */
         float R = 0.06 + 0.2 * sqrt(ph);
+        if (length(dv) >= R * 2.0) {
+            continue; /* past its farthest drops (1.6 times its widest spike) */
+        }
         float sa = atan(dv.y, dv.x);
         float spike = 0.75 + 0.5 * DETAIL_NOISE(vec2(sa * 2.5 + cyc * 4.0, fk));
         float dd = length(dv) / (R * spike);
@@ -146,8 +163,9 @@ vec4 fx_vortex(vec4 v)
     }
     /* fire (u_fx[2].z): a flickering arm spiralling in */
     float sp = fract(a + 0.22 * lr - 0.085 * t);
-    float flame = fx_fbm(vec2(a * 30.0 - t * 3.0, lr * 8.0 - t * 2.2), 30.0);
-    float fire = exp(-pow((sp - 0.5) / 0.04, 2.0)) * smoothstep(0.3, 0.75, flame + 0.15) * smoothstep(0.15, 0.4, rr) * FADE(0.8, 1.0, rr);
+    float arm = exp(-pow((sp - 0.5) / 0.04, 2.0)) * smoothstep(0.15, 0.4, rr) * FADE(0.8, 1.0, rr);
+    float flame = arm > 0.0005 ? fx_fbm(vec2(a * 30.0 - t * 3.0, lr * 8.0 - t * 2.2), 30.0) : 0.0;
+    float fire = arm > 0.0005 ? arm * smoothstep(0.3, 0.75, flame + 0.15) : 0.0;
     col = mix(col, mix(vec3(1.0, 0.32, 0.04), vec3(1.0, 0.85, 0.35), flame), clamp(fire * 1.4, 0.0, 1.0) * u_fx[2].z);
     /* rocks (u_fx[2].y): tumbling in toward the drain, shrinking with the depth */
     for (int i = 0; i < 6 && u_fx[2].y > 0.0; i++) {
@@ -158,6 +176,9 @@ vec4 fx_vortex(vec4 v)
         vec2 cpos = rk * vec2(cos(ak), sin(ak));
         float size = 0.05 * (0.35 + 0.65 * rk) * (0.8 + 0.4 * fx_h1(fi));
         vec2 dv = (v_disc.xy - cpos) / size;
+        if (dot(dv, dv) >= 1.5) {
+            continue; /* past its roughest edge (1.22) */
+        }
         float ang = atan(dv.y, dv.x) + t * (0.6 + fi * 0.2);
         float rim = 1.0 + 0.22 * (DETAIL_NOISE(vec2(ang * 1.6 + fi * 9.0, fi)) - 0.5) * 2.0;
         float d = length(dv) / rim;
@@ -174,6 +195,9 @@ vec4 fx_vortex(vec4 v)
     float strike = 0.0;
     for (int k = 0; k < 4 && u_fx[2].x > 0.0; k++) {
         vec4 b = fx_strike(k, t, u_fx[3].y);
+        if (b.x <= 0.0) {
+            continue;
+        }
         /* from near the drain out to the rim at the strike's angle, zigzagging across its way, a fork halfway */
         float ae = b.y * TAU;
         vec2 S0 = 0.06 * vec2(cos(ae + 1.2), sin(ae + 1.2)), E = (b.w > 0.5 ? 1.12 : 0.8) * vec2(cos(ae), sin(ae));
@@ -197,11 +221,6 @@ vec4 fx_vortex(vec4 v)
     }
     col = mix(col, vec3(0.85, 0.97, 1.0), clamp(strike, 0.0, 1.0) * u_fx[2].x);
     col += vec3(0.2, 0.55, 0.8) * strike * 0.25 * u_fx[2].x;
-    /* forming: in from the rim along the arms, foamy and see-through until it settles */
-    float r = 1.0 - depth;
-    float front = r + 0.25 * (h.x - 0.5);
-    float edge = 1.0 - fill * 1.4;
-    float water = smoothstep(edge, edge + 0.1, front);
     float settle = smoothstep(0.55, 1.0, fill);
     col = mix(mix(vec3(0.8, 0.92, 1.0), col, 0.5), col, settle);
     float alpha = water * mix(0.5, 1.0, settle) * min(v.a * (128.0 / 127.0), 1.0);
@@ -396,7 +415,11 @@ void main()
     } else {
         c = vec4(clamp(u_fx[3].rgb, 0.0, 1.0), 1.0); /* a glow's shell: its share of the glow's colour */
     }
-    /* The water makes its own alpha, which no test cuts. */
+    /* The water makes its own alpha, which no test cuts; what has not come yet leaves no depth, so the earth's glow and
+       clouds, drawn later, show through the ring. */
+    if (fx == 1 && c.a <= 0.0) {
+        discard;
+    }
     if ((fx == 1 || passes(c.a * 128.0)) == (u_atest.z != 0)) {
         discard;
     }

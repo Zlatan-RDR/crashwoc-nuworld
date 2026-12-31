@@ -51,9 +51,14 @@ static void nw_flyer_way(int way, int pass, float depth, float a[3], float b[3],
 {
     const float *w = &nw_lists.way[way].x0;
     float bow = nw_opening.flyer_bow[(pass & 1) ? 0 : 1];
-    nw_opening_view_point(&nw_op.station_cam, w[0], w[1], w[2] * depth, a);
-    nw_opening_view_point(&nw_op.station_cam, w[3], w[4], w[5] * depth, b);
-    nw_opening_view_point(&nw_op.station_cam, (w[0] + w[3]) * 0.5f, (w[1] + w[4]) * 0.5f,
+    /* the ends past the sides stay past them on a picture wider than 16:9, which the ways were laid for */
+    float more = fmaxf((nw_opening_wide() - 4.0f / 3.0f) * 320.0f, 0.0f), x[2];
+    for (int e = 0; e < 2; e++) {
+        x[e] = w[3 * e] < 0 ? w[3 * e] - more : w[3 * e] > 640 ? w[3 * e] + more : w[3 * e];
+    }
+    nw_opening_view_point(&nw_op.station_cam, x[0], w[1], w[2] * depth, a);
+    nw_opening_view_point(&nw_op.station_cam, x[1], w[4], w[5] * depth, b);
+    nw_opening_view_point(&nw_op.station_cam, (x[0] + x[1]) * 0.5f, (w[1] + w[4]) * 0.5f,
                           ((w[2] + w[5]) * 0.5f + bow) * depth, c);
 }
 
@@ -152,10 +157,13 @@ static bool nw_flyer_oxide_turn(float u, float rel[3][3])
     return true;
 }
 
-/* One flyer at a time: each pass a new way and a new flyer, Oxide every third. */
+/* One flyer at a time: each pass a new way and a new flyer, Oxide every third. Only in the title's sky and the intro's
+   that carries it on: the ways are laid across that camera's view, and before it the logos' camera would see a ship
+   start or end in the middle of the picture. */
 void nw_opening_draw_flyers(void)
 {
-    if (nw_opening.flyers == 0 || !nw_op.have_station_cam || nw_lists.models == 0 || nw_lists.ways == 0) {
+    if (nw_opening.flyers == 0 || !nw_opening_sky_open() || !nw_op.have_station_cam || nw_lists.models == 0 ||
+        nw_lists.ways == 0) {
         return;
     }
     const float secs = nw_opening.flyer_pass, gap = nw_opening.flyer_gap;

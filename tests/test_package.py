@@ -160,6 +160,9 @@ class Package(unittest.TestCase):
             self.assertEqual(modes[f"CrashWOC-NuWorld/shaders/{name}"], 0o644)
         self.assertEqual(len(modes), 7 + len(package.SHADERS))
 
+    def test_every_shader_is_packaged(self):
+        self.assertEqual(sorted(package.SHADERS), sorted(p.name for p in (package.REPO / "assets/shaders").iterdir()))
+
     def test_missing_shader_is_refused(self):
         (self.build / "shaders" / package.SHADERS[0]).unlink()
         report = io.StringIO()
