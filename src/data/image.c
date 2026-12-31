@@ -36,6 +36,8 @@ typedef struct NwImage {
     size_t nregions, region_cap;
     const NwObj **by_host;
     size_t nby_host;
+    char **strings;
+    size_t nstrings, string_cap;
     NwImageStats *stats;
     jmp_buf fail;
     char *err;
@@ -44,6 +46,218 @@ typedef struct NwImage {
 } NwImage;
 
 static NwImage nw_image;
+
+static void nw_image_fatal(NwXCtx *ctx, const char *message);
+
+static const uint32_t nw_usa101_map[][2] = {
+#include "data/usa101_map.inc"
+};
+
+static int nw_font3d_tab_len;
+static NwFont3DEntry nw_font3d_tab_data[NW_FONT3D_MAX_ENTRIES];
+static int16_t nw_font3d_remap_data[256];
+
+static void nw_font3d_reset(void)
+{
+    nw_font3d_tab_len = 0;
+    memset(nw_font3d_tab_data, 0, sizeof(nw_font3d_tab_data));
+    for (int i = 0; i < 256; i++) {
+        nw_font3d_remap_data[i] = -1;
+    }
+}
+
+int nw_font3d_tab_count(void)
+{
+    return nw_font3d_tab_len;
+}
+
+const NwFont3DEntry *nw_font3d_tab_get(int idx)
+{
+    if (idx < 0 || idx >= nw_font3d_tab_len) {
+        return NULL;
+    }
+    return &nw_font3d_tab_data[idx];
+}
+
+int16_t nw_font3d_remap_get(unsigned char ch)
+{
+    return nw_font3d_remap_data[ch];
+}
+
+static char *nw_image_strdup(const char *s)
+{
+    if (nw_image.nstrings == nw_image.string_cap) {
+        size_t cap = nw_image.string_cap ? nw_image.string_cap * 2 : 256;
+        char **strings = realloc(nw_image.strings, cap * sizeof(*strings));
+        if (!strings) {
+            nw_image_fatal(&nw_image.ctx, "out of memory");
+        }
+        nw_image.strings = strings;
+        nw_image.string_cap = cap;
+    }
+    size_t len = strlen(s) + 1;
+    char *copy = malloc(len);
+    if (!copy) {
+        nw_image_fatal(&nw_image.ctx, "out of memory");
+    }
+    memcpy(copy, s, len);
+    nw_image.strings[nw_image.nstrings++] = copy;
+    return copy;
+}
+
+static bool nw_usa101_lookup(uint32_t pal_addr, uint32_t *usa_addr)
+{
+    size_t lo = 0, hi = sizeof(nw_usa101_map) / sizeof(nw_usa101_map[0]);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (nw_usa101_map[mid][0] < pal_addr) {
+            lo = mid + 1;
+        } else if (nw_usa101_map[mid][0] > pal_addr) {
+            hi = mid;
+        } else {
+            *usa_addr = nw_usa101_map[mid][1];
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool nw_is_char_ptr_type(const NwType *elem)
+{
+    if (!elem || !elem->name || elem->ps2_size != 4u || elem->host_size != sizeof(void *) ||
+        elem->nspans != 1u || !elem->spans || elem->spans[0].kind != NW_SPAN_SLOT ||
+        elem->spans[0].ps2_off != 0u || elem->spans[0].host_off != 0u) {
+        return false;
+    }
+    const char *n = elem->name;
+    return strcmp(n, "s8 *") == 0 || strcmp(n, "char *") == 0 || strcmp(n, "const char *") == 0 ||
+           strcmp(n, "u8 *") == 0 || strcmp(n, "const s8 *") == 0 || strcmp(n, "const u8 *") == 0 ||
+           strcmp(n, "signed char *") == 0 || strcmp(n, "unsigned char *") == 0;
+}
+
+#define NW_USA101_INIT_FONT3D_ADDR 0x00231440u
+#define NW_USA101_INIT_FONT3D_SIZE 0x000001d8u
+#define NW_USA101_FONT3DTAB_FALLBACK 0x005df538u
+
+static bool nw_font3d_entry_valid(const void *elf, size_t size, uint32_t addr, int32_t *ascii_out, char *name_out,
+                                  size_t name_size)
+{
+    uint32_t w[4];
+    for (int i = 0; i < 4; i++) {
+        if (!nw_elf_read_u32(elf, size, addr + (uint32_t)(i * 4), &w[i])) {
+            return false;
+        }
+    }
+    uint8_t ch = (uint8_t)(w[0] & 0xFFu);
+    if (ch < 0x20u || ch > 0x7Eu) {
+        return false;
+    }
+    if (!nw_elf_read_cstr(elf, size, w[3], name_out, name_size, true)) {
+        return false;
+    }
+    if (ascii_out) {
+        *ascii_out = (int32_t)w[0];
+    }
+    return true;
+}
+
+static bool nw_font3d_table_valid(const void *elf, size_t size, uint32_t addr)
+{
+    char name[64];
+    return nw_font3d_entry_valid(elf, size, addr, NULL, name, sizeof(name)) &&
+           nw_font3d_entry_valid(elf, size, addr + 16u, NULL, name, sizeof(name));
+}
+
+static uint32_t nw_font3d_find_usa101(const void *elf, size_t size)
+{
+    uint32_t hi[32] = { 0 };
+    bool has_hi[32] = { false };
+    for (uint32_t off = 0; off + 4u <= NW_USA101_INIT_FONT3D_SIZE; off += 4u) {
+        uint32_t insn = 0;
+        if (!nw_elf_read_u32(elf, size, NW_USA101_INIT_FONT3D_ADDR + off, &insn)) {
+            break;
+        }
+        uint32_t op = insn >> 26;
+        uint32_t rs = (insn >> 21) & 0x1Fu;
+        uint32_t rt = (insn >> 16) & 0x1Fu;
+        uint32_t imm = insn & 0xFFFFu;
+        if (op == 0x0Fu) { /* lui rt, imm */
+            hi[rt] = imm << 16;
+            has_hi[rt] = true;
+        } else if ((op == 0x09u || op == 0x0Du) && has_hi[rs]) { /* addiu / ori */
+            uint32_t cand = (op == 0x09u) ? (uint32_t)(hi[rs] + (uint32_t)(int32_t)(int16_t)imm) : (hi[rs] | imm);
+            if ((cand & 3u) == 0u && nw_font3d_table_valid(elf, size, cand)) {
+                return cand;
+            }
+        }
+    }
+    return NW_USA101_FONT3DTAB_FALLBACK;
+}
+
+static void nw_font3d_load_usa101(const void *elf, size_t size)
+{
+    nw_font3d_reset();
+    uint32_t table_addr = nw_font3d_find_usa101(elf, size);
+    if (!nw_font3d_table_valid(elf, size, table_addr)) {
+        return;
+    }
+    for (int i = 0; i < NW_FONT3D_MAX_ENTRIES; i++) {
+        uint32_t addr = table_addr + (uint32_t)(i * 16);
+        uint32_t w[4];
+        bool ok = true;
+        for (int k = 0; k < 4; k++) {
+            if (!nw_elf_read_u32(elf, size, addr + (uint32_t)(k * 4), &w[k])) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok || (w[0] == 0u && w[1] == 0u && w[2] == 0u && w[3] == 0u)) {
+            break;
+        }
+        char name[64];
+        if (!nw_elf_read_cstr(elf, size, w[3], name, sizeof(name), true)) {
+            break;
+        }
+        int32_t ascii = (int32_t)w[0];
+        unsigned char ch = (unsigned char)(w[0] & 0xFFu);
+        nw_font3d_tab_data[nw_font3d_tab_len].ascii = ascii;
+        nw_font3d_tab_data[nw_font3d_tab_len].name = nw_image_strdup(name);
+        if (nw_font3d_remap_data[ch] == -1) {
+            nw_font3d_remap_data[ch] = (int16_t)nw_font3d_tab_len;
+        }
+        nw_font3d_tab_len++;
+    }
+}
+
+static void nw_usa101_fill_strings(const NwImageTables *t, const void *elf, size_t size)
+{
+    char buf[4096];
+    for (unsigned i = 0; i < t->nroots; i++) {
+        const NwImageRoot *r = &t->roots[i];
+        if (r->kind != NW_ROOT_CONVERT || !nw_is_char_ptr_type(r->elem)) {
+            continue;
+        }
+        uint32_t usa_addr = 0;
+        if (!nw_usa101_lookup(r->addr, &usa_addr)) {
+            continue;
+        }
+        void **dst = (void **)r->host;
+        for (unsigned n = 0; n < r->count; n++) {
+            uint32_t ptr = 0;
+            if (!nw_elf_read_u32(elf, size, usa_addr + n * 4u, &ptr)) {
+                break;
+            }
+            if (ptr == 0u) {
+                dst[n] = NULL;
+                continue;
+            }
+            if (nw_elf_read_cstr(elf, size, ptr, buf, sizeof(buf), false)) {
+                dst[n] = nw_image_strdup(buf);
+                nw_image.stats->pointers++;
+            }
+        }
+    }
+}
 
 static void nw_image_fatal(NwXCtx *ctx, const char *message)
 {
@@ -376,18 +590,25 @@ void nw_image_free(void)
         free(nw_image.regions[i]->obj.host);
         free(nw_image.regions[i]);
     }
+    for (size_t i = 0; i < nw_image.nstrings; i++) {
+        free(nw_image.strings[i]);
+    }
+    free(nw_image.strings);
     free(nw_image.regions);
     free(nw_image.objs);
     free(nw_image.by_host);
     memset(&nw_image, 0, sizeof(nw_image));
+    nw_font3d_reset();
 }
 
 /* NULL, else a root that needs the PAL ELF. */
-static const char *nw_image_seed(const NwImageTables *t)
+static const char *nw_image_seed(const NwImageTables *t, bool allow_convert)
 {
-    for (unsigned i = 0; i < t->nroots; i++) {
-        if (t->roots[i].kind == NW_ROOT_COPY || t->roots[i].kind == NW_ROOT_CONVERT) {
-            return t->roots[i].name;
+    if (!allow_convert) {
+        for (unsigned i = 0; i < t->nroots; i++) {
+            if (t->roots[i].kind == NW_ROOT_COPY || t->roots[i].kind == NW_ROOT_CONVERT) {
+                return t->roots[i].name;
+            }
         }
     }
     memset(t->mirror, 0, t->mirror_size);
@@ -419,8 +640,9 @@ static bool nw_image_fill(const NwImageTables *t, const NwImageDisc *disc, const
     nw_image.ctx = (NwXCtx){ .ptr_in = nw_image_ptr_in, .ptr_out = nw_image_ptr_out,
                              .addr_in = nw_image_addr_in, .addr_out = nw_image_addr_out,
                              .vutext_in = nw_image_vutext_in, .fatal = nw_image_fatal };
+    bool is_usa101 = disc && strcmp(disc->name, "USA v1.01") == 0;
     if (disc) {
-        const char *needs = nw_image_seed(t);
+        const char *needs = nw_image_seed(t, is_usa101);
         if (needs) {
             snprintf(err, err_size, "%s needs the PAL v1.03 ELF's bytes, which %s does not have", needs, disc->name);
             return false;
@@ -440,7 +662,7 @@ static bool nw_image_fill(const NwImageTables *t, const NwImageDisc *disc, const
         const NwImageRoot *r = &t->roots[i];
         stats->roots[r->kind]++;
         const unsigned char *src = t->mirror + (r->addr - t->mirror_base);
-        if (r->kind == NW_ROOT_COPY) {
+        if (r->kind == NW_ROOT_COPY && !is_usa101) {
             memcpy(r->host, src, r->ps2_size);
         }
         if (r->kind != NW_ROOT_ALIAS && r->kind != NW_ROOT_VU) {
@@ -471,23 +693,28 @@ static bool nw_image_fill(const NwImageTables *t, const NwImageDisc *disc, const
     }
     qsort(nw_image.objs, nw_image.nobjs, sizeof(NwObj), nw_image_cmp);
 
-    for (unsigned i = 0; i < t->nroots; i++) {
-        const NwImageRoot *r = &t->roots[i];
-        if (r->kind != NW_ROOT_CONVERT) {
-            continue;
+    if (is_usa101) {
+        nw_usa101_fill_strings(t, elf, size);
+        nw_font3d_load_usa101(elf, size);
+    } else {
+        for (unsigned i = 0; i < t->nroots; i++) {
+            const NwImageRoot *r = &t->roots[i];
+            if (r->kind != NW_ROOT_CONVERT) {
+                continue;
+            }
+            const unsigned char *src = t->mirror + (r->addr - t->mirror_base);
+            for (unsigned n = 0; n < r->count; n++) {
+                nw_x_elem(&nw_image.ctx, r->elem, (unsigned char *)r->host + (size_t)n * r->elem->host_size,
+                          src + (size_t)n * r->elem->ps2_size, r->name, r->count > 1 ? (int)n : -1);
+            }
         }
-        const unsigned char *src = t->mirror + (r->addr - t->mirror_base);
-        for (unsigned n = 0; n < r->count; n++) {
-            nw_x_elem(&nw_image.ctx, r->elem, (unsigned char *)r->host + (size_t)n * r->elem->host_size,
-                      src + (size_t)n * r->elem->ps2_size, r->name, r->count > 1 ? (int)n : -1);
-        }
-    }
-    for (size_t w = 0; w < nw_image.nregions; w++) {
-        const NwObj o = nw_image.regions[w]->obj; /* regions created while converting append */
-        const unsigned char *src = t->mirror + (o.addr - t->mirror_base);
-        for (uint32_t n = 0; n < o.count; n++) {
-            nw_x_elem(&nw_image.ctx, o.type, o.host + (size_t)n * o.type->host_size,
-                      src + (size_t)n * o.type->ps2_size, o.name, o.count > 1 ? (int)n : -1);
+        for (size_t w = 0; w < nw_image.nregions; w++) {
+            const NwObj o = nw_image.regions[w]->obj; /* regions created while converting append */
+            const unsigned char *src = t->mirror + (o.addr - t->mirror_base);
+            for (uint32_t n = 0; n < o.count; n++) {
+                nw_x_elem(&nw_image.ctx, o.type, o.host + (size_t)n * o.type->host_size,
+                          src + (size_t)n * o.type->ps2_size, o.name, o.count > 1 ? (int)n : -1);
+            }
         }
     }
     stats->code_pointers = nw_image.ctx.code_pointers;

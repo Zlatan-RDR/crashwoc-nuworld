@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "data/image.h"
 #include "game/font3d.h"
 #include "game/gametypes.h"
 #include "gameplay/holiday.h"
@@ -166,11 +167,15 @@ static struct numtl_s *nw_font3d_icon(const char *name)
     return nw_font3d_icons[n].mtl = mtl;
 }
 
+static struct font3dtab_s nw_font3d_tab[NW_FONT3D_MAX_ENTRIES];
+static struct nugscn_s *nw_font3d_bound_scene;
+
 void nw_font3d_release(void)
 {
     nw_font3d_nicons = 0;
     nw_font3d_tints[0][1] = NULL;
     nw_font3d_tones[0][1] = nw_font3d_tones[1][1] = nw_font3d_tones[2][1] = NULL;
+    nw_font3d_bound_scene = NULL;
 }
 
 static int nw_font3d_gradient(uint8_t (*px)[NW_FONT3D_RED_W][4], const float top[3], const float bottom[3], float low,
@@ -371,20 +376,58 @@ bool nw_font3d_subtitle_punctuation(bool enabled)
 
 static s32 nw_font3d_remap(char c)
 {
+    if (nw_font3d_tab_count() > 0) {
+        return nw_font3d_remap_get((unsigned char)c);
+    }
     return Font3DRemap[nw_rev ? (unsigned char)c : (int)c];
+}
+
+static void nw_font3d_bind_scene(void)
+{
+    int count = nw_font3d_tab_count();
+    if (!font3d_scene || count <= 0 || nw_font3d_bound_scene == font3d_scene) {
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        const NwFont3DEntry *src = nw_font3d_tab_get(i);
+        struct font3dtab_s *dst = &nw_font3d_tab[i];
+        if (!src || !src->name) {
+            memset(dst, 0, sizeof(*dst));
+            continue;
+        }
+        dst->ascii = src->ascii;
+        dst->name = (char *)src->name;
+        dst->obj.scene = NULL;
+        dst->obj.special = NULL;
+        NuSpecialFind(font3d_scene, &dst->obj, src->name);
+    }
+    nw_font3d_bound_scene = font3d_scene;
+}
+
+static struct font3dtab_s *nw_font3d_entry(s32 idx)
+{
+    int count = nw_font3d_tab_count();
+    if (count > 0) {
+        if (idx < 0 || idx >= count) {
+            return NULL;
+        }
+        nw_font3d_bind_scene();
+        return &nw_font3d_tab[idx];
+    }
+    return idx >= 0 ? &Font3DTab[idx] : NULL;
 }
 
 /* Retail's draw of a Font3DTab letter (or button) in the cell at x. */
 static void nw_font3d_letter(char c, f32 x, f32 y, f32 z, f32 dx, f32 scalex, f32 scaley, f32 scalez)
 {
-    s32 idx = nw_font3d_remap(c);
-    if (idx == -1) {
+    struct font3dtab_s *e = nw_font3d_entry(nw_font3d_remap(c));
+    if (!e || !e->obj.special) {
         return;
     }
     f32 f = c == 'x' || c == 't' || c == 'o' || c == 's' ? 1.0f : 4.0f;
     f32 x0 = c == ':' || c == '.' ? x - dx * 0.25f : x;
     DrawPanel3DObject(-1, x0, y, z, FONT3DSIZE * scalex, FONT3DSIZE * scaley, (FONT3DSIZE * scalez) * f, 0, 0, 0,
-                      font3d_scene, Font3DTab[idx].obj.special, 1);
+                      font3d_scene, e->obj.special, 1);
 }
 
 static struct nugobj_s *nw_font3d_gobj(const struct nuhspecial_s *obj)
@@ -399,11 +442,15 @@ int nw_font3d_parts(char c, NwFont3DPart part[2])
     if (!font3d_scene || !font3d_initialised || (c >= 'a' && c <= 'z')) {
         return 0;
     }
-    if (c < 0 && c != (char)0xF8 && c != (char)0xFE && (accent = RemapAccentedCharacter(&c)) == -1) {
+    s32 idx = nw_font3d_remap(c);
+    if (c < 0 && c != (char)0xF8 && c != (char)0xFE && idx == -1 && (accent = RemapAccentedCharacter(&c)) == -1) {
         return 0;
     }
-    const s32 idx = nw_font3d_remap(c);
-    if (idx != -1 && (part[n].gobj = nw_font3d_gobj(&Font3DTab[idx].obj))) {
+    if (idx == -1) {
+        idx = nw_font3d_remap(c);
+    }
+    struct font3dtab_s *e = nw_font3d_entry(idx);
+    if (e && (part[n].gobj = nw_font3d_gobj(&e->obj))) {
         part[n++].deep = 4.0f;
     }
     if (accent != -1 && (part[n].gobj = nw_font3d_gobj(&Font3DAccentTab[accent].obj))) {
@@ -421,9 +468,9 @@ const uint32_t *nw_font3d_rgb(int colour)
 /* Some discs omit '!'. Reuse the question mark's dot, extending its middle into a stem. */
 static void nw_font3d_exclamation(f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, bool inverted)
 {
-    s32 idx = nw_font3d_remap('?');
-    if (idx < 0) return;
-    struct nugobj_s *question = font3d_scene->gobjs[Font3DTab[idx].obj.special->instance->objid];
+    struct font3dtab_s *e = nw_font3d_entry(nw_font3d_remap('?'));
+    if (!e || !e->obj.special) return;
+    struct nugobj_s *question = font3d_scene->gobjs[e->obj.special->instance->objid];
     f32 height = question->max.y - question->min.y;
     f32 cut = question->min.y + height * 0.30f;
     f32 low = question->max.y, high = question->min.y;
@@ -521,8 +568,8 @@ static void nw_font3d_exclamation(f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f
 static void nw_font3d_quad(struct numtl_s *mtl, f32 x, f32 y, f32 z, f32 scalex, f32 scaley)
 {
     struct nuvec_s lo = { -1.0f, -1.0f, 0.0f }, hi = { 1.0f, 1.0f, 0.0f };
-    s32 cross = Font3DRemap['x'];
-    struct nuspecial_s *special = cross != -1 ? Font3DTab[cross].obj.special : NULL;
+    struct font3dtab_s *cross_entry = nw_font3d_entry(nw_font3d_remap('x'));
+    struct nuspecial_s *special = cross_entry ? cross_entry->obj.special : NULL;
     if (special) {
         struct nugobj_s *gobj = font3d_scene->gobjs[special->instance->objid];
         lo = gobj->min;
@@ -645,7 +692,7 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
                 goto Skip;
             }
         }
-        if ((c >= 0) || (c == (char)0xF8) || (c == (char)0xFE)) {
+        if ((c >= 0) || (c == (char)0xF8) || (c == (char)0xFE) || (nw_font3d_remap(c) != -1)) {
             if (c == '#') {
                 if (txt[i + 1] != 0) {
                     switch (txt[i + 1]) {
@@ -684,8 +731,8 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
                     }
                 }
             } else {
-                idx = nw_font3d_remap(c);
-                if (idx != -1) {
+                struct font3dtab_s *e = nw_font3d_entry(nw_font3d_remap(c));
+                if (e && e->obj.special) {
                     if (c == 'x' || c == 't' || c == 'o' || c == 's') {
                         f = 1.0f;
                     } else {
@@ -706,26 +753,26 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
                     }
                     DrawPanel3DObject(-1, x0, y0, z, FONT3DSIZE * scalex,
                         FONT3DSIZE * scaley, (FONT3DSIZE * scalez) * f, 0, 0, 0,
-                        font3d_scene, Font3DTab[idx].obj.special, 1);
+                        font3d_scene, e->obj.special, 1);
                 }
             }
         } else if (nw_font3d_subtitle_marks && (c == (char)0xa8 || c == (char)0xad)) {
-            idx = nw_font3d_remap(c == (char)0xa8 ? '?' : '!');
-            if (c == (char)0xad && idx < 0) {
+            struct font3dtab_s *e = nw_font3d_entry(nw_font3d_remap(c == (char)0xa8 ? '?' : '!'));
+            if (c == (char)0xad && !e) {
                 nw_font3d_exclamation(x, y, z, scalex, scaley, scalez, true);
-            } else if (idx != -1) {
+            } else if (e && e->obj.special) {
                 DrawPanel3DObject(-1, x, y, z, FONT3DSIZE * scalex,
                     FONT3DSIZE * scaley, (FONT3DSIZE * scalez) * 4.0f, 0, 0, 0x8000,
-                    font3d_scene, Font3DTab[idx].obj.special, 1);
+                    font3d_scene, e->obj.special, 1);
             }
         } else if (c < 0) {
             accent = RemapAccentedCharacter(&c);
             if (accent != -1) {
-                idx = nw_font3d_remap(c);
-                if (idx != -1) {
+                struct font3dtab_s *e = nw_font3d_entry(nw_font3d_remap(c));
+                if (e && e->obj.special) {
                     DrawPanel3DObject(-1, x, y, z, FONT3DSIZE * scalex,
                         FONT3DSIZE * scaley, (FONT3DSIZE * scalez) * 4.0f, 0, 0, 0,
-                        font3d_scene, Font3DTab[idx].obj.special, 1);
+                        font3d_scene, e->obj.special, 1);
                 }
                 DrawPanel3DObject(-1, x, y, z, FONT3DSIZE * scalex,
                     FONT3DSIZE * scaley, (FONT3DSIZE * scalez) * 6.0f, 0, 0, 0,

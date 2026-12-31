@@ -63,6 +63,17 @@ typedef struct NwImageTrip {
 bool nw_image_roundtrip(NwImageTrip *trip, FILE *out, char *err, size_t err_size);
 void nw_image_trip_report(const NwImageTrip *trip, FILE *out);
 
+#define NW_FONT3D_MAX_ENTRIES 256
+
+typedef struct NwFont3DEntry {
+    int32_t ascii;
+    const char *name;
+} NwFont3DEntry;
+
+int nw_font3d_tab_count(void);
+const NwFont3DEntry *nw_font3d_tab_get(int idx);
+int16_t nw_font3d_remap_get(unsigned char ch);
+
 unsigned nw_image_seed_check(FILE *out);
 
 #endif
