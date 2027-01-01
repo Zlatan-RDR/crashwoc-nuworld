@@ -3,6 +3,7 @@ package com.crashwoc.nuworld;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -158,23 +159,29 @@ public class NuWorldActivity extends SDLActivity {
             return;
         }
         prefs.edit().putBoolean(KEY_CREDITS_SHOWN, true).apply();
-        runOnUiThread(() -> {
-            if (isFinishing()) {
-                return;
-            }
-            AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setTitle("فريق مجد للتعريب")
-                    .setMessage("مقدّم من فريق مجد للتعريب\nالتعريب: هشام\nنقل البورت: حمزة")
-                    .setPositiveButton("متابعة", null)
-                    .create();
-            dialog.setOnShowListener(d -> {
-                View decor = dialog.getWindow() != null ? dialog.getWindow().getDecorView() : null;
-                if (decor != null) {
-                    decor.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-                    decor.setTextDirection(View.TEXT_DIRECTION_RTL);
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing()) {
+                    return;
                 }
-            });
-            dialog.show();
+                final AlertDialog dialog = new AlertDialog.Builder(NuWorldActivity.this)
+                        .setTitle("فريق مجد للتعريب")
+                        .setMessage("مقدّم من فريق مجد للتعريب\nالتعريب: هشام\nنقل البورت: حمزة")
+                        .setPositiveButton("متابعة", null)
+                        .create();
+                dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+                    @Override
+                    public void onShow(DialogInterface d) {
+                        View decor = dialog.getWindow() != null ? dialog.getWindow().getDecorView() : null;
+                        if (decor != null) {
+                            decor.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                            decor.setTextDirection(View.TEXT_DIRECTION_RTL);
+                        }
+                    }
+                });
+                dialog.show();
+            }
         });
     }
 
