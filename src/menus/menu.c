@@ -174,6 +174,12 @@ float nw_menu_text(NwPaint *p, const NwMenuIn *in, uint32_t slot, NwTone tone, N
         return nw_paint_text(p, slot, tone, align, size, x, y, room, s, true);
     }
     char s[sizeof(((NwPaintItem *)0)->text)];
+    if (text->word == NW_WORD_DESKTOP && in->desktop && SDL_strcmp(in->desktop, "ANDROID") == 0) {
+        const char *ar_quit = nw_word_translate(NULL, "QUIT TO ANDROID");
+        if (ar_quit) {
+            return nw_paint_text(p, slot, tone, align, size, x, y, room, ar_quit, false);
+        }
+    }
     const char *desk = in->desktop ? nw_word_translate(in->desktop, in->desktop) : "";
     SDL_snprintf(s, sizeof(s), nw_word(text->word, in->language), desk);
     return nw_paint_text(p, slot, tone, align, size, x, y, room, s, false);

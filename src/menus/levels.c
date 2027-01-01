@@ -463,8 +463,12 @@ static void nw_levels_detail(NwPaint *p, const NwMenuIn *in, const NwPlace *s)
     nw_levels_picture(p, in, nw_detail_slot(&d, NW_V_DETAIL_PICTURE, 0), nw_detail_slot(&d, NW_V_DETAIL_NUMBER, 0), c,
                       s->card, x, d.y, wide, high);
     d.y += high + 14.0f;
-    SDL_snprintf(text, sizeof(text), nw_word(c->boss ? NW_WORD_ROOM_BOSS : NW_WORD_ROOM_LEVEL, in->language),
-                 s->room + 1, s->card + 1);
+    const char *place_fmt = nw_word(c->boss ? NW_WORD_ROOM_BOSS : NW_WORD_ROOM_LEVEL, in->language);
+    if (!c->boss && nw_word_translate(NULL, "ROOM %d - LEVEL %d") != NULL) {
+        SDL_snprintf(text, sizeof(text), place_fmt, s->card + 1, s->room + 1);
+    } else {
+        SDL_snprintf(text, sizeof(text), place_fmt, s->room + 1, s->card + 1);
+    }
     nw_paint_text(p, nw_detail_slot(&d, NW_V_DETAIL_PLACE, 0), NW_TONE_DIM, NW_ALIGN_LEFT, NW_LEVELS_SMALL, d.left, d.y,
                   room, text, false);
     d.y += 22.0f;

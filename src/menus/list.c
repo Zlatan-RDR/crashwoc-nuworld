@@ -88,10 +88,18 @@ static void nw_list_head(const NwList *l, NwPaint *p, const NwMenuIn *in, NwRowT
     const float wide = nw_paint_text(p, NW_SLOT(l->screen, NW_L_TITLE, 0), NW_TONE_TITLE, NW_ALIGN_LEFT, 52.0f, left,
                                      52.0f, (right - left) * 0.45f, title.text, title.raw);
     const float room = right - left - wide - NW_CARD_PAD;
-    const float name = nw_menu_text(p, in, NW_SLOT(l->screen, NW_L_LEVEL, 0), NW_TONE_LABEL, NW_ALIGN_RIGHT, 20.0f,
-                                    right, 70.0f, room * 0.65f, &level);
-    nw_paint_text(p, NW_SLOT(l->screen, NW_L_PAUSED, 0), NW_TONE_DIM, NW_ALIGN_RIGHT, 20.0f, right - name - 8.0f,
-                  70.0f, room - name - 8.0f, nw_word(NW_WORD_PAUSED_IN, in->language), false);
+    if (nw_word_translate(NULL, "PAUSED IN") != NULL) {
+        const char *paused_in = nw_word(NW_WORD_PAUSED_IN, in->language);
+        const float pw = nw_paint_text(p, NW_SLOT(l->screen, NW_L_PAUSED, 0), NW_TONE_DIM, NW_ALIGN_RIGHT, 20.0f,
+                                       right, 70.0f, room * 0.45f, paused_in, false);
+        nw_menu_text(p, in, NW_SLOT(l->screen, NW_L_LEVEL, 0), NW_TONE_LABEL, NW_ALIGN_RIGHT, 20.0f,
+                     right - pw - 8.0f, 70.0f, room - pw - 8.0f, &level);
+    } else {
+        const float name = nw_menu_text(p, in, NW_SLOT(l->screen, NW_L_LEVEL, 0), NW_TONE_LABEL, NW_ALIGN_RIGHT, 20.0f,
+                                        right, 70.0f, room * 0.65f, &level);
+        nw_paint_text(p, NW_SLOT(l->screen, NW_L_PAUSED, 0), NW_TONE_DIM, NW_ALIGN_RIGHT, 20.0f, right - name - 8.0f,
+                      70.0f, room - name - 8.0f, nw_word(NW_WORD_PAUSED_IN, in->language), false);
+    }
 }
 
 static void nw_list_tabs(const NwList *l, NwPaint *p, const NwMenuIn *in, int tab)
@@ -257,6 +265,48 @@ void nw_list_card_name(NwListCard *c, uint32_t id, NwRowText name)
 
 void nw_list_card_text(NwListCard *c, uint32_t element, uint32_t id, NwTone tone, const char *text)
 {
+    if (nw_word_translate(NULL, "VIDEO") != NULL && nw_paint_wide(c->p, 20.0f, text, false) > c->room) {
+        /* Visual-order Arabic runs right-to-left: wrap from the byte end so line 1 starts the sentence. */
+        size_t end = SDL_strlen(text);
+        int n = 0;
+        while (end > 0 && n < NW_CARD_LINES) {
+            size_t start = 0;
+            if (n < NW_CARD_LINES - 1 && nw_paint_wide(c->p, 20.0f, text, false) > c->room) {
+                start = end;
+                size_t best = 0;
+                for (size_t at = end; at > 0; at--) {
+                    if (text[at - 1] == ' ' || at == 1) {
+                        const size_t cand = text[at - 1] == ' ' ? at : 0;
+                        char row[sizeof(((NwPaintItem *)0)->text)];
+                        const size_t len = SDL_min(end - cand, sizeof(row) - 1);
+                        SDL_memcpy(row, text + cand, len);
+                        row[len] = '\0';
+                        if (best && nw_paint_wide(c->p, 20.0f, row, false) > c->room) {
+                            break;
+                        }
+                        best = cand;
+                        if (cand == 0) {
+                            break;
+                        }
+                    }
+                }
+                start = best;
+            }
+            char row[sizeof(((NwPaintItem *)0)->text)];
+            const size_t len = SDL_min(end - start, sizeof(row) - 1);
+            SDL_memcpy(row, text + start, len);
+            row[len] = '\0';
+            nw_paint_text(c->p, NW_SLOT(c->screen, element, id) | ((uint32_t)n << 12), tone, NW_ALIGN_RIGHT, 20.0f,
+                          c->left + c->room, c->y + NW_CARD_LINE * (float)n, c->room, row, false);
+            end = start;
+            while (end > 0 && text[end - 1] == ' ') {
+                end--;
+            }
+            n++;
+        }
+        c->y += NW_CARD_LINE * (float)(n - 1) + nw_paint_cap(20.0f);
+        return;
+    }
     const int lines = nw_paint_lines(c->p, NW_SLOT(c->screen, element, id), tone, NW_ALIGN_LEFT, 20.0f, c->left, c->y,
                                      c->room, NW_CARD_LINE, NW_CARD_LINES, text, false);
     c->y += NW_CARD_LINE * (float)(lines - 1) + nw_paint_cap(20.0f);

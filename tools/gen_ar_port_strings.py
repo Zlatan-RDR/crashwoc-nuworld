@@ -31,13 +31,14 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     # --- Credits (Section 4) ---
     # Note: Font3DTab has no shadda on د, so "مقدم" is used instead of "مقدّم".
     ("PRESENTED BY MAJD LOCALIZATION", "مقدم من فريق مجد للتعريب", 71),
-    ("AR: HISHAM  -  PORT: HAMZA", "تعريب: هشام  -  نقل البورت: حمزة", 71),
+    ("AR: HISHAM  -  PORT: HAMZA", "تعريب: هشام - نقل البورت: حمزة", 71),
 
     # --- Platform name for QUIT TO %s ---
     ("ANDROID", "أندرويد", 32),
+    ("QUIT TO ANDROID", "إغلاق اللعبة", 64),
 
     # --- src/port/menu.c ---
-    ("MODS (SOON)", "إضافات (قريباً)", 64),
+    ("MODS (SOON)", "التعديلات (قريباً)", 64),
     ("NEW VERSION AVAILABLE", "يتوفر إصدار جديد", 64),
     ("PRESS u TO UPDATE", "اضغط u للتحديث", 64),
     ("TAP HERE TO UPDATE", "المس هنا للتحديث", 64),
@@ -54,10 +55,10 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("CONTINUE WITHOUT", "المتابعة بدونه", 64),
     ("ENABLE AUTOSAVE?", "تفعيل الحفظ التلقائي؟", 64),
     ("PROGRESS IS SAVED AUTOMATICALLY", "يحفظ التقدم تلقائياً", 64),
-    ("IN A SEPARATE SLOT. MANUAL SAVING", "في خانة مستقلة. ويبقى الحفظ", 64),
-    ("CAN STILL BE PERFORMED NORMALLY.", "اليدوي متاحاً بشكل طبيعي.", 64),
-    ("AUTOSAVE CAN BE TURNED ON AND OFF", "يمكن تشغيل أو إيقاف الحفظ", 64),
-    ("AT ANY TIME IN THE OPTIONS MENU.", "التلقائي من قائمة الخيارات.", 64),
+    ("IN A SEPARATE SLOT. MANUAL SAVING", "في خانة مستقلة، ويعمل الحفظ", 64),
+    ("CAN STILL BE PERFORMED NORMALLY.", "اليدوي بشكل طبيعي.", 64),
+    ("AUTOSAVE CAN BE TURNED ON AND OFF", "يمكنك تشغيله أو إيقافه", 64),
+    ("AT ANY TIME IN THE OPTIONS MENU.", "من قائمة الخيارات.", 64),
     ("A NEWER AUTOSAVE EXISTS.", "يوجد حفظ تلقائي أحدث.", 64),
     ("REPLACE IT WITH THIS PROGRESS?", "استبداله بهذا التقدم؟", 64),
     ("ITS PREVIOUS VERSIONS WILL BE KEPT.", "ستحفظ إصداراته السابقة.", 64),
@@ -91,7 +92,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("DELETING...", "جارٍ الحذف...", 64),
 
     # --- src/port/savemenu.c ---
-    ("PC", "الحاسوب", 64),
+    ("PC", "الجهاز", 64),
     ("STEAM DECK", "STEAM DECK", 64),
     ("MANUAL SAVES", "الحفظ اليدوي", 64),
     ("AUTOSAVES", "الحفظ التلقائي", 64),
@@ -124,7 +125,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("SELECT", "اختيار", 71),
     ("LEAVE THIS LEVEL?", "مغادرة هذه المرحلة؟", 71),
     ("UNSAVED PROGRESS WILL BE LOST.", "سيفقد التقدم غير المحفوظ.", 71),
-    ("PAUSED IN", "إيقاف في", 71),
+    ("PAUSED IN", "متوقف في", 71),
     ("CHANGE", "تغيير", 71),
     ("APPLIES AT THE NEXT START.", "يطبق عند البدء القادم.", 71),
     ("NOT AVAILABLE HERE.", "غير متاح هنا.", 71),
@@ -181,8 +182,8 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("AUDIO", "الصوت", 71),
     ("CONTROLS", "التحكم", 71),
     ("GAMEPLAY", "اللعب", 71),
-    ("EXTRAS", "الإضافات", 71),
-    ("TIME TRIALS", "سباق الزمن", 71),
+    ("EXTRAS", "مزايا", 71),
+    ("TIME TRIALS", "الزمن", 71),
     ("SYSTEM", "النظام", 71),
 
     # --- src/menus/rowtext.c: section headers & row labels ---
@@ -204,7 +205,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("FUN", "مرح", 71),
     ("RECORDS", "الأرقام القياسية", 71),
     ("GAME", "اللعبة", 71),
-    ("NUWORLD", "NUWORLD", 71),
+    ("NUWORLD", "البورت", 71),
     ("WINDOW", "النافذة", 71),
     ("RESOLUTION", "الدقة", 71),
     ("VSYNC", "المزامنة الرأسية", 71),
@@ -212,7 +213,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("ASPECT", "نسبة العرض", 71),
     ("GRAPHICS CARD", "بطاقة الرسوميات", 71),
     ("INTERNAL SCALE", "الدقة الداخلية", 71),
-    ("MSAA", "MSAA", 71),
+    ("MSAA", "تنعيم الحواف", 71),
     ("TEXTURE FILTER", "تنعيم الخامات", 71),
     ("INTERPOLATION", "تنعيم الحركة", 71),
     ("GEMS AND RELICS", "الجواهر والآثار", 71),
@@ -250,7 +251,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("NAMES OF UP TO 8 LETTERS", "أسماء حتى 8 حروف", 71),
     ("TURNING RELIC ON RECORDS", "دوران الأثر بالأرقام", 71),
     ("PS2 LOAD TIMES", "سرعة تحميل PS2", 71),
-    ("DISCORD RICH PRESENCE", "حالة DISCORD", 71),
+    ("DISCORD RICH PRESENCE", "حالة ديسكورد", 71),
     ("CHECK FOR UPDATES", "البحث عن تحديثات", 71),
 
     # --- src/menus/rowtext.c: value words ---
@@ -265,6 +266,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("INSIDE 4:3", "داخل 4:3", 71),
     ("RETAIL", "أصلي", 71),
     ("ENHANCED", "محسن", 71),
+    ("N. HANCED", "محسن", 71),
     ("BILINEAR", "ثنائي الخط", 71),
     ("KEYBOARD", "لوحة المفاتيح", 71),
     ("CUSTOM", "مخصص", 71),
@@ -311,7 +313,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("HOW MUCH OF A JUMP THE CAMERA IGNORES.", "تجاهل اهتزاز القفز.", 71),
     ("BUTTONS OF A VEHICLE ON ITS FIRST RIDE.", "أزرار المركبة أول مرة.", 71),
     ("FIXES ERRORS OF THE PS2 GAME.", "يصلح أخطاء نسخة PS2.", 71),
-    ("CRUNCH WAITS ON THE TOP FLOOR OF THE WARP ROOM.", "كرانش بأعلى غرفة الانتقال.", 71),
+    ("CRUNCH WAITS ON THE TOP FLOOR OF THE WARP ROOM.", "كرانش ينتظر بأعلى غرفة الانتقال.", 71),
     ("LOADING THEN TAKES AS LONG AS ON THE PS2.", "يجعل التحميل بسرعة PS2.", 71),
     ("PICTURES OF THE BOSS LEVELS IN THE WARP ROOM.", "صور الزعماء بغرفة الانتقال.", 71),
     ("NEW PICTURES OF THE LEVELS IN THE WARP ROOM.", "صور جديدة بغرفة الانتقال.", 71),
@@ -372,6 +374,25 @@ def encode_visual(text: str, code: dict[tuple[str, str, str | None], int], valid
             form_at[i] = forms[fi]
             fi += 1
 
+    has_ar = any(ch in AR_LETTERS for ch in text)
+    mirror_map = {"(": ")", ")": "(", "[": "]", "]": "[", "<": ">", ">": "<"}
+    # Mirror paired brackets only when the enclosed span contains Arabic (preserve LTR "(8MB) (p)").
+    rtl_bracket_idx: set[int] = set()
+    if has_ar:
+        open_to_close = {"(": ")", "[": "]", "<": ">"}
+        stack: list[tuple[str, int]] = []
+        for idx, ch in enumerate(text):
+            if ch in open_to_close:
+                stack.append((ch, idx))
+            elif ch in open_to_close.values():
+                for s_i in range(len(stack) - 1, -1, -1):
+                    if open_to_close[stack[s_i][0]] == ch:
+                        _, o_idx = stack.pop(s_i)
+                        if any(c in AR_LETTERS for c in text[o_idx + 1:idx]):
+                            rtl_bracket_idx.add(o_idx)
+                            rtl_bracket_idx.add(idx)
+                        break
+
     toks: list[tuple[str, int, bool]] = []
     i = 0
     while i < len(text):
@@ -384,7 +405,10 @@ def encode_visual(text: str, code: dict[tuple[str, str, str | None], int], valid
                 i = m.end()
                 continue
         c = text[i]
-        if c == "ل" and i + 1 < len(text) and text[i + 1] in "اأإآ" and not (i + 2 < len(text) and text[i + 2] in MARKS):
+        if i in rtl_bracket_idx:
+            toks.append(("ar", ord(mirror_map[c]), False))
+            i += 1
+        elif c == "ل" and i + 1 < len(text) and text[i + 1] in "اأإآ" and not (i + 2 < len(text) and text[i + 2] in MARKS):
             pos = "final" if form_at[i][1] in ("medial", "final") else "isolated"
             key = ("ل" + text[i + 1], pos, None)
             if key not in code:
@@ -411,6 +435,9 @@ def encode_visual(text: str, code: dict[tuple[str, str, str | None], int], valid
         elif c == " ":
             toks.append(("sp", 0x20, False))
             i += 1
+        elif c == "-" and has_ar and (i == 0 or text[i - 1] == " ") and (i + 1 == len(text) or text[i + 1] == " "):
+            toks.append(("ar", ord("-"), False))
+            i += 1
         elif c in "\u0640\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652":
             raise ValueError(f"Standalone unsupported Arabic mark U+{ord(c):04X} in {text!r}")
         else:
@@ -424,10 +451,12 @@ def encode_visual(text: str, code: dict[tuple[str, str, str | None], int], valid
             toks.append(("ltr", b, False))
             i += 1
 
-    # Keep space between two LTR tokens inside the same LTR run (e.g. "(8MB) (p)", "STEAM DECK").
+    # Keep space between two LTR tokens inside the same LTR run (e.g. "(8MB) (p)", "STEAM DECK"),
+    # but never merge across an Arabic colon separator (e.g. "جارٍ التنزيل: %d%%").
     for idx in range(1, len(toks) - 1):
         if toks[idx][0] == "sp" and toks[idx - 1][0] == "ltr" and toks[idx + 1][0] == "ltr":
-            toks[idx] = ("ltr", toks[idx][1], False)
+            if not (has_ar and toks[idx - 1][1] == ord(":")):
+                toks[idx] = ("ltr", toks[idx][1], False)
 
     runs: list[list] = []
     for kind, b, is_fmt in toks:

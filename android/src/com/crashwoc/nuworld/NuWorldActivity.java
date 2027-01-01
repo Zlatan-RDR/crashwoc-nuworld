@@ -1,8 +1,10 @@
 package com.crashwoc.nuworld;
 
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.graphics.Insets;
@@ -32,6 +34,8 @@ import javax.net.ssl.HttpsURLConnection;
 
 public class NuWorldActivity extends SDLActivity {
     private static final String SAVE = "save";
+    private static final String PREFS = "nuworld_prefs";
+    private static final String KEY_CREDITS_SHOWN = "credits_shown";
     private static final int NONE = -1, UNKNOWN = -2;
     private static final float SWIPE_DP = 32;
 
@@ -148,11 +152,38 @@ public class NuWorldActivity extends SDLActivity {
         return resume != NONE ? new String[] { "--resume", String.valueOf(resume) } : super.getArguments();
     }
 
+    private void showCreditsOnce() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean(KEY_CREDITS_SHOWN, false)) {
+            return;
+        }
+        prefs.edit().putBoolean(KEY_CREDITS_SHOWN, true).apply();
+        runOnUiThread(() -> {
+            if (isFinishing()) {
+                return;
+            }
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("فريق مجد للتعريب")
+                    .setMessage("مقدّم من فريق مجد للتعريب\nالتعريب: هشام\nنقل البورت: حمزة")
+                    .setPositiveButton("متابعة", null)
+                    .create();
+            dialog.setOnShowListener(d -> {
+                View decor = dialog.getWindow() != null ? dialog.getWindow().getDecorView() : null;
+                if (decor != null) {
+                    decor.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                    decor.setTextDirection(View.TEXT_DIRECTION_RTL);
+                }
+            });
+            dialog.show();
+        });
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         resume = state != null ? state.getInt(SAVE, NONE) : NONE;
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        showCreditsOnce();
     }
 
     @Override

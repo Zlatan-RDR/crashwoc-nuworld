@@ -566,8 +566,13 @@ static void nw_menu_draw_quit(struct cursor_s *cursor, f32 *x, f32 *y, s32 *i)
     if (!nw_menu_has_quit(cursor)) {
         return;
     }
-    const char *desk = nw_port_ar(nw_menu_desktop());
-    SDL_snprintf(tbuf, sizeof(tbuf), nw_port_ar(text[Game.language]), desk);
+    const char *desk_name = nw_menu_desktop();
+    if (nw_text3d_arabic() && SDL_strcmp(desk_name, "ANDROID") == 0) {
+        SDL_strlcpy(tbuf, nw_port_ar("QUIT TO ANDROID"), sizeof(tbuf));
+    } else {
+        const char *desk = nw_port_ar(desk_name);
+        SDL_snprintf(tbuf, sizeof(tbuf), nw_port_ar(text[Game.language]), desk);
+    }
     /* The pause menu shares the screen with the inventory; fit long translations in its left panel. */
     f32 letters = cursor->menu == 3 ? 17.0f : 29.0f;
     dme_sx = SDL_min(1.0f, letters / (f32)SDL_strlen(tbuf));
@@ -659,8 +664,10 @@ void DrawMenu(struct cursor_s *cursor, s32 paused)
         if (nw_text3d_arabic() && (cursor->menu == 0 || cursor->menu == 3 || cursor->menu == 4)) {
             char *c1 = (char *)nw_port_ar("PRESENTED BY MAJD LOCALIZATION");
             char *c2 = (char *)nw_port_ar("AR: HISHAM  -  PORT: HAMZA");
-            Text3D(c1, cursor->menu == 0 ? 0.0f : 0.95f, 0.92f, 1.0f, 0.25f, 0.25f, 0.25f, cursor->menu == 0 ? 0 : 8, 0);
-            Text3D(c2, cursor->menu == 0 ? 0.0f : 0.95f, 0.84f, 1.0f, 0.22f, 0.22f, 0.22f, cursor->menu == 0 ? 0 : 8, 2);
+            const NwUpdateState upd = nw_update_shown();
+            const f32 top = (cursor->menu == 0 && upd.notice != NW_UPDATE_QUIET && !upd.tap) ? 0.72f : 0.92f;
+            Text3D(c1, 0.95f, top, 1.0f, 0.30f, 0.30f, 0.30f, 8, 0);
+            Text3D(c2, 0.95f, top - 0.09f, 1.0f, 0.26f, 0.26f, 0.26f, 8, 2);
         }
     }
     nw_menu_autosave_notice(cursor->menu == NW_MENU_NATIVE ? NW_MENU_NOTICE_TOP : NW_MENU_NOTICE_BOTTOM);

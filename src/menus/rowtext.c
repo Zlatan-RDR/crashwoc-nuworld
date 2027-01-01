@@ -398,5 +398,6 @@ NwRowText nw_row_value(const NwRow *r, const NwMenuIn *in, char *buf, size_t siz
     if (word != NW_VALUE_NONE) {
         return (NwRowText){ nw_value_word(word, in->language), false };
     }
-    return (NwRowText){ nw_row_letters(nw_row_name(r, in->view, value, number, sizeof(number)), buf, size), false };
+    const char *raw = nw_row_letters(nw_row_name(r, in->view, value, number, sizeof(number)), buf, size);
+    return (NwRowText){ nw_word_translate(raw, raw), false };
 }
