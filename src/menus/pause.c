@@ -332,6 +332,16 @@ void nw_pause_draw(const NwPauseRow *rows, int count, int row, const NwMenuIn *i
         nw_paint_text(p, NW_SLOT(NW_SCREEN_SHARED, NW_SHARED_VERSION, 0), NW_TONE_DIM, NW_ALIGN_LEFT, 22.0f, x, 44.0f,
                       p->right - p->margin - x, in->version, true);
     }
+    const char *c1 = nw_word_translate(NULL, "PRESENTED BY MAJD LOCALIZATION");
+    const char *c2 = nw_word_translate(NULL, "AR: HISHAM  -  PORT: HAMZA");
+    if (c1 && c2) {
+        const float rx = p->right - p->margin;
+        const float cw = (rx - x) * 0.65f;
+        nw_paint_text(p, NW_SLOT(NW_SCREEN_SHARED, NW_SHARED_VERSION, 1), NW_TONE_TITLE, NW_ALIGN_RIGHT, 18.0f, rx,
+                      24.0f, cw, c1, true);
+        nw_paint_text(p, NW_SLOT(NW_SCREEN_SHARED, NW_SHARED_VERSION, 2), NW_TONE_LABEL, NW_ALIGN_RIGHT, 16.0f, rx,
+                      46.0f, cw, c2, true);
+    }
     const NwBarItem bar[] = { { "x", nw_word(NW_WORD_SELECT, in->language) },
                               { "t", nw_word(NW_WORD_BACK, in->language) } };
     nw_paint_bar(p, bar, 2);

@@ -7,6 +7,7 @@
 #include "platform/update.h"
 #include "port/font3d.h"
 #include "port/menu.h"
+#include "port/text3d.h"
 #include "port/nameentry.h"
 #include "port/savemenu.h"
 #include "port/saves.h"
@@ -358,16 +359,16 @@ static void nw_menu_autosave_draw(struct cursor_s *cursor)
     };
     f32 x = 0.0f, y = -0.36f;
     s32 i = 0;
-    nw_menu_confirm_text(menu == NW_MENU_AUTOSAVE_NEW ? enable_title[lang] : nw_menu_autosave_title[lang], 0, 0.65f, 0.6f, 28);
+    nw_menu_confirm_text((char *)nw_port_ar(menu == NW_MENU_AUTOSAVE_NEW ? enable_title[lang] : nw_menu_autosave_title[lang]), 0, 0.65f, 0.6f, 28);
     if (menu == NW_MENU_AUTOSAVE_ROLLBACK) {
-        for (int row = 0; row < 3; row++) nw_menu_confirm_text(rollback[lang][row], 0, 0.28f - row * 0.15f, 0.4f, 39);
-        nw_menu_dialog_entry(cursor, activate[lang], &x, &y, &i);
-        nw_menu_dialog_entry(cursor, without[lang], &x, &y, &i);
+        for (int row = 0; row < 3; row++) nw_menu_confirm_text((char *)nw_port_ar(rollback[lang][row]), 0, 0.28f - row * 0.15f, 0.4f, 39);
+        nw_menu_dialog_entry(cursor, (char *)nw_port_ar(activate[lang]), &x, &y, &i);
+        nw_menu_dialog_entry(cursor, (char *)nw_port_ar(without[lang]), &x, &y, &i);
     } else {
-        for (int row = 0; row < 5; row++) nw_menu_confirm_text(disclaimer[lang][row], 0, 0.38f - row * 0.13f, 0.4f, 39);
-        nw_menu_dialog_entry(cursor, activate[lang], &x, &y, &i);
-        nw_menu_dialog_entry(cursor, menu == NW_MENU_AUTOSAVE_NEW ? without[lang] : disable[lang], &x, &y, &i);
-        nw_menu_dialog_entry(cursor, nw_menu_back[lang], &x, &y, &i);
+        for (int row = 0; row < 5; row++) nw_menu_confirm_text((char *)nw_port_ar(disclaimer[lang][row]), 0, 0.38f - row * 0.13f, 0.4f, 39);
+        nw_menu_dialog_entry(cursor, (char *)nw_port_ar(activate[lang]), &x, &y, &i);
+        nw_menu_dialog_entry(cursor, (char *)nw_port_ar(menu == NW_MENU_AUTOSAVE_NEW ? without[lang] : disable[lang]), &x, &y, &i);
+        nw_menu_dialog_entry(cursor, (char *)nw_port_ar(nw_menu_back[lang]), &x, &y, &i);
     }
 }
 
@@ -383,13 +384,13 @@ static void nw_menu_update_notice_draw(int lang)
     const s32 colour = loads || GlobalTimer.frame % period < period / 2 ? 0 : 3;
     const f32 y = state.tap ? 0.5f : 0.9f;
     char text[32];
-    char *first = out ? nw_menu_update_notice[lang][0] : nw_menu_update_problem[lang][state.notice == NW_UPDATE_FULL];
-    char *second = state.tap ? nw_menu_update_tap[lang] : nw_menu_update_notice[lang][1];
+    char *first = (char *)nw_port_ar(out ? nw_menu_update_notice[lang][0] : nw_menu_update_problem[lang][state.notice == NW_UPDATE_FULL]);
+    char *second = (char *)nw_port_ar(state.tap ? nw_menu_update_tap[lang] : nw_menu_update_notice[lang][1]);
     if (loads) {
-        SDL_snprintf(text, sizeof(text), nw_menu_update_loads[lang], state.percent);
+        SDL_snprintf(text, sizeof(text), nw_port_ar(nw_menu_update_loads[lang]), state.percent);
         second = text;
     } else if (!out) {
-        second = nw_menu_update_retry[lang][state.tap];
+        second = (char *)nw_port_ar(nw_menu_update_retry[lang][state.tap]);
     }
     Text3D(first, 0.95f, y, 1.0f, 0.3f, 0.3f, 0.3f, 8, colour);
     Text3D(second, 0.95f, y - 0.08f, 1.0f, 0.3f, 0.3f, 0.3f, 8, colour);
@@ -440,13 +441,13 @@ static void nw_menu_update_draw(struct cursor_s *cursor)
     bool installs = nw_update_installs(), move = nw_update_needs_move();
     f32 x = 0.0f, y = -0.36f;
     s32 i = 0;
-    nw_menu_confirm_text(installs ? install_title[lang] : move ? move_title[lang] : title[lang], 0, 0.65f, 0.6f, 28);
+    nw_menu_confirm_text((char *)nw_port_ar(installs ? install_title[lang] : move ? move_title[lang] : title[lang]), 0, 0.65f, 0.6f, 28);
     for (int row = 0; row < 3; row++) {
         char *line = installs ? install_text[lang][row] : move ? move_text[lang][row] : text[lang][row];
-        nw_menu_confirm_text(line, 0, 0.28f - row * 0.15f, 0.4f, 39);
+        nw_menu_confirm_text((char *)nw_port_ar(line), 0, 0.28f - row * 0.15f, 0.4f, 39);
     }
-    nw_menu_dialog_entry(cursor, installs ? install[lang] : open[lang], &x, &y, &i);
-    nw_menu_dialog_entry(cursor, nw_menu_back[lang], &x, &y, &i);
+    nw_menu_dialog_entry(cursor, (char *)nw_port_ar(installs ? install[lang] : open[lang]), &x, &y, &i);
+    nw_menu_dialog_entry(cursor, (char *)nw_port_ar(nw_menu_back[lang]), &x, &y, &i);
 }
 
 static void nw_menu_load_confirm(struct cursor_s *cursor)
@@ -454,12 +455,12 @@ static void nw_menu_load_confirm(struct cursor_s *cursor)
     f32 x = 0, y = -0.5f;
     s32 i = 0;
     static char *title[6] = { "LOAD GAME", "CHARGER PARTIE", "SPIEL LADEN", "CARICA PARTITA", "CARGAR PARTIDA", "SPEL LADEN" };
-    nw_menu_confirm_text(title[Game.language], 0, 0.75f, 0.6f, 28);
+    nw_menu_confirm_text((char *)nw_port_ar(title[Game.language]), 0, 0.75f, 0.6f, 28);
     if (game) DrawGameSlot(game, 0, 0.15f, 0);
     DrawMenuEntry(cursor, tYES[Game.language], &x, &y, &i);
     DrawMenuEntry(cursor, tNO[Game.language], &x, &y, &i);
     dme_sx = 0.75f;
-    DrawMenuEntry(cursor, nw_menu_previous[Game.language], &x, &y, &i);
+    DrawMenuEntry(cursor, (char *)nw_port_ar(nw_menu_previous[Game.language]), &x, &y, &i);
 }
 
 static void nw_menu_previous_draw(struct cursor_s *cursor)
@@ -470,13 +471,13 @@ static void nw_menu_previous_draw(struct cursor_s *cursor)
         { "VERSION ANTERIOR", "DOS GUARDADOS ANTES" }, { "VORIGE VERSIE", "TWEE SAVES GELEDEN" },
     };
     static char *missing[6] = { "VERSION NOT AVAILABLE", "VERSION INDISPONIBLE", "VERSION NICHT VERFUEGBAR", "VERSIONE NON DISPONIBILE", "VERSION NO DISPONIBLE", "VERSIE NIET BESCHIKBAAR" };
-    nw_menu_confirm_text(nw_menu_previous[Game.language], 0, 0.65f, 0.6f, 28);
-    if (nw_menu_previous_failed) nw_menu_confirm_text(missing[Game.language], 0, 0.2f, 0.45f, 32);
+    nw_menu_confirm_text((char *)nw_port_ar(nw_menu_previous[Game.language]), 0, 0.65f, 0.6f, 28);
+    if (nw_menu_previous_failed) nw_menu_confirm_text((char *)nw_port_ar(missing[Game.language]), 0, 0.2f, 0.45f, 32);
     f32 x = 0, y = -0.35f;
     s32 i = 0;
-    DrawMenuEntry(cursor, versions[Game.language][0], &x, &y, &i);
-    DrawMenuEntry(cursor, versions[Game.language][1], &x, &y, &i);
-    DrawMenuEntry(cursor, nw_menu_back[Game.language], &x, &y, &i);
+    DrawMenuEntry(cursor, (char *)nw_port_ar(versions[Game.language][0]), &x, &y, &i);
+    DrawMenuEntry(cursor, (char *)nw_port_ar(versions[Game.language][1]), &x, &y, &i);
+    DrawMenuEntry(cursor, (char *)nw_port_ar(nw_menu_back[Game.language]), &x, &y, &i);
 }
 
 static void nw_menu_options(struct cursor_s *cursor, s32 paused)
@@ -489,7 +490,7 @@ static void nw_menu_options(struct cursor_s *cursor, s32 paused)
     DrawMenuEntry(cursor, tSOUNDOPTIONS[Game.language], &x, &y, &i);
     DrawMenuEntry(cursor, tADJUSTSCREEN[Game.language], &x, &y, &i);
     if (LANGUAGEOPTION) DrawMenuEntry(cursor, tLANGUAGE[Game.language], &x, &y, &i);
-    SDL_snprintf(tbuf, sizeof(tbuf), "%s: %s", nw_menu_autosave_title[Game.language], nw_autosave_enabled() ? tON[Game.language] : tOFF[Game.language]);
+    SDL_snprintf(tbuf, sizeof(tbuf), "%s: %s", nw_port_ar(nw_menu_autosave_title[Game.language]), nw_autosave_enabled() ? tON[Game.language] : tOFF[Game.language]);
     dme_sx = SDL_min(1.0f, 18.0f / SDL_strlen(tbuf));
     DrawMenuEntry(cursor, tbuf, &x, &y, &i);
     DrawMenuEntry(cursor, tDONE[Game.language], &x, &y, &i);
@@ -520,7 +521,7 @@ void nw_menu_autosave_notice(float y)
         { "AUTOSAVE FAILED", "ECHEC SAUVEGARDE AUTO", "AUTOMATISCHES SPEICHERN FEHLGESCHLAGEN", "AUTOSALVATAGGIO NON RIUSCITO", "ERROR DE GUARDADO AUTOMATICO", "AUTOMATISCH OPSLAAN MISLUKT" },
         { "SAVE RECOVERED FROM BACKUP", "SAUVEGARDE RESTAUREE", "SPEICHERSTAND WIEDERHERGESTELLT", "SALVATAGGIO RECUPERATO DAL BACKUP", "GUARDADO RECUPERADO DE COPIA", "SAVE HERSTELD VANUIT BACKUP" },
     };
-    char *text = notice[status - 1][Game.language];
+    char *text = (char *)nw_port_ar(notice[status - 1][Game.language]);
     nw_autosave_notice_presented();
     nw_menu_confirm_text(text, 0.0f, y, 0.34f, 40);
     if (y == NW_MENU_NOTICE_BOTTOM) {
@@ -548,10 +549,10 @@ static void nw_menu_confirm(struct cursor_s *cursor, s32 paused)
     f32 x = pause ? PANELMENUX : 0.0f;
     f32 y = pause ? -0.62f : -0.65f;
     s32 i = 0;
-    nw_menu_confirm_text(question[Game.language], x, pause ? -0.25f : -0.43f, 0.5f, pause ? 20.0f : 30.0f);
+    nw_menu_confirm_text((char *)nw_port_ar(question[Game.language]), x, pause ? -0.25f : -0.43f, 0.5f, pause ? 20.0f : 30.0f);
     if (pause) {
-        nw_menu_confirm_text(warning[Game.language][0], x, -0.39f, 0.38f, 27.0f);
-        nw_menu_confirm_text(warning[Game.language][1], x, -0.47f, 0.38f, 27.0f);
+        nw_menu_confirm_text((char *)nw_port_ar(warning[Game.language][0]), x, -0.39f, 0.38f, 27.0f);
+        nw_menu_confirm_text((char *)nw_port_ar(warning[Game.language][1]), x, -0.47f, 0.38f, 27.0f);
     }
     DrawMenuEntry(cursor, tYES[Game.language], &x, &y, &i);
     DrawMenuEntry(cursor, tNO[Game.language], &x, &y, &i);
@@ -565,7 +566,8 @@ static void nw_menu_draw_quit(struct cursor_s *cursor, f32 *x, f32 *y, s32 *i)
     if (!nw_menu_has_quit(cursor)) {
         return;
     }
-    SDL_snprintf(tbuf, sizeof(tbuf), text[Game.language], nw_menu_desktop());
+    const char *desk = nw_port_ar(nw_menu_desktop());
+    SDL_snprintf(tbuf, sizeof(tbuf), nw_port_ar(text[Game.language]), desk);
     /* The pause menu shares the screen with the inventory; fit long translations in its left panel. */
     f32 letters = cursor->menu == 3 ? 17.0f : 29.0f;
     dme_sx = SDL_min(1.0f, letters / (f32)SDL_strlen(tbuf));
@@ -586,7 +588,7 @@ static void nw_menu_title(struct cursor_s *cursor, s32 paused)
     s32 i = 0;
     DrawMenuEntry(cursor, tNEWGAME[Game.language], &x, &y, &i);
     DrawMenuEntry(cursor, tLOADGAME[Game.language], &x, &y, &i);
-    Text3D(nw_menu_mods[Game.language], x, y, 1.0f, 0.6f, 0.6f, 0.6f, 0, NW_FONT3D_GREY);
+    Text3D((char *)nw_port_ar(nw_menu_mods[Game.language]), x, y, 1.0f, 0.6f, 0.6f, 0.6f, 0, NW_FONT3D_GREY);
     y += NW_MENUDY;
     if (LANGUAGEOPTION) {
         SDL_snprintf(tbuf, sizeof(tbuf), "%s: %s", tLANGUAGE[Game.language], LanguageName[Game.language]);
@@ -624,7 +626,7 @@ void DrawMenu(struct cursor_s *cursor, s32 paused)
     if ((cursor->menu == 25 || cursor->menu == 28) && nw_saves_pending() && (u32)Game.language < 6) {
         static char *writing[6] = { "SAVING...", "SAUVEGARDE EN COURS...", "SPEICHERN...", "SALVATAGGIO IN CORSO...", "GUARDANDO...", "OPSLAAN..." };
         static char *deleting[6] = { "DELETING...", "SUPPRESSION EN COURS...", "LOESCHEN...", "ELIMINAZIONE IN CORSO...", "ELIMINANDO...", "VERWIJDEREN..." };
-        nw_menu_confirm_text(cursor->menu == 25 ? writing[Game.language] : deleting[Game.language], 0, 0, 0.5f, 32);
+        nw_menu_confirm_text((char *)nw_port_ar(cursor->menu == 25 ? writing[Game.language] : deleting[Game.language]), 0, 0, 0.5f, 32);
     } else if ((cursor->menu == NW_MENU_AUTOSAVE_NEW || cursor->menu == NW_MENU_AUTOSAVE_OPTIONS ||
          cursor->menu == NW_MENU_AUTOSAVE_ROLLBACK) && (u32)Game.language < 6) {
         nw_menu_autosave_draw(cursor);
@@ -654,6 +656,12 @@ void DrawMenu(struct cursor_s *cursor, s32 paused)
     if (cursor->menu == 0 || cursor->menu == NW_MENU_QUIT_TITLE || cursor->menu == NW_MENU_UPDATE ||
         ((cursor->menu == 3 || cursor->menu == 4 || cursor->menu == NW_MENU_QUIT_PAUSE) && paused >= 25)) {
         Text3D((char *)nw_menu_version(), -0.95f, 0.9f, 1.0f, 0.3f, 0.3f, 0.3f, 2, 2);
+        if (nw_text3d_arabic() && (cursor->menu == 0 || cursor->menu == 3 || cursor->menu == 4)) {
+            char *c1 = (char *)nw_port_ar("PRESENTED BY MAJD LOCALIZATION");
+            char *c2 = (char *)nw_port_ar("AR: HISHAM  -  PORT: HAMZA");
+            Text3D(c1, cursor->menu == 0 ? 0.0f : 0.95f, 0.92f, 1.0f, 0.25f, 0.25f, 0.25f, cursor->menu == 0 ? 0 : 8, 0);
+            Text3D(c2, cursor->menu == 0 ? 0.0f : 0.95f, 0.84f, 1.0f, 0.22f, 0.22f, 0.22f, cursor->menu == 0 ? 0 : 8, 2);
+        }
     }
     nw_menu_autosave_notice(cursor->menu == NW_MENU_NATIVE ? NW_MENU_NOTICE_TOP : NW_MENU_NOTICE_BOTTOM);
 }

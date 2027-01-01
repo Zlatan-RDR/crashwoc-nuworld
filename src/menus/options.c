@@ -154,6 +154,17 @@ static void nw_options_card(NwPaint *p, const NwMenuIn *in, const NwOptionsState
         nw_list_card_text(&c, NW_L_NOTE, note, NW_TONE_LABEL, nw_word(note, in->language));
     }
     nw_list_card_end(&c);
+    if (s->list.tab == NW_TAB_SYSTEM) {
+        const char *c1 = nw_word_translate(NULL, "PRESENTED BY MAJD LOCALIZATION");
+        const char *c2 = nw_word_translate(NULL, "AR: HISHAM  -  PORT: HAMZA");
+        if (c1 && c2) {
+            const float cy = c.y + 42.0f;
+            nw_paint_text(p, NW_SLOT(NW_SCREEN_OPTIONS, NW_L_NOTE, 100), NW_TONE_TITLE, NW_ALIGN_CENTRE, 18.0f,
+                          c.x + c.wide * 0.5f, cy, c.room, c1, true);
+            nw_paint_text(p, NW_SLOT(NW_SCREEN_OPTIONS, NW_L_NOTE, 101), NW_TONE_LABEL, NW_ALIGN_CENTRE, 16.0f,
+                          c.x + c.wide * 0.5f, cy + 26.0f, c.room, c2, true);
+        }
+    }
 }
 
 static void nw_options_draw(const void *st, const NwMenuIn *in, NwPaint *p)

@@ -9,6 +9,7 @@
 #include "game/font3d.h"
 #include "game/gametypes.h"
 #include "gameplay/holiday.h"
+#include "menus/words.h"
 #include "gfx/interp.h"
 #include "gfx/rndr.h"
 #include "nu3d/nugobj.h"
@@ -19,6 +20,7 @@
 #include "numath/numtx.h"
 #include "platform/log.h"
 #include "port/rev.h"
+#include "port/text3d.h"
 
 extern struct font3dobj_s Font3DObjTab[];
 extern struct font3dtab_s Font3DTab[];
@@ -359,10 +361,16 @@ static f32 nw_font3d_cells(const char *txt)
     return w;
 }
 
+static f32 nw_font3d_cell_step(void)
+{
+    /* Arabic Font3D glyphs span up to 1.54 local units; match the PS2 patch's +8% advance (0.108). */
+    return nw_font3d_tab_count() > 59 ? 0.108f : 0.1f;
+}
+
 f32 nw_font3d_measure(const char *txt, f32 scalex)
 {
     nw_font3d_take();
-    return txt ? nw_font3d_cells(txt) * scalex * 0.1f : 0.0f;
+    return txt ? nw_font3d_cells(txt) * scalex * nw_font3d_cell_step() : 0.0f;
 }
 
 static bool nw_font3d_subtitle_marks;
@@ -404,6 +412,9 @@ static void nw_font3d_bind_scene(void)
         NuSpecialFind(font3d_scene, &dst->obj, name_buf);
     }
     nw_font3d_bound_scene = font3d_scene;
+    bool ar = count > 59;
+    nw_text3d_set_arabic(ar);
+    nw_words_set_translate(ar ? nw_port_ar : NULL);
 }
 
 static struct font3dtab_s *nw_font3d_entry(s32 idx)
@@ -655,7 +666,7 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
 
     w = nw_font3d_cells(txt);
 
-    dx = scalex * 0.1f;
+    dx = scalex * nw_font3d_cell_step();
     font3d_dx = dx;
     dy = (scaley * 0.1f) * FONT3DYMUL;
     font3d_dy = dy;

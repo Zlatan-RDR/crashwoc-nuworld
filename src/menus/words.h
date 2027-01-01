@@ -102,6 +102,10 @@
 typedef enum NwWord { NW_WORDS(NW_WORD_ID) NW_WORD_COUNT } NwWord;
 #undef NW_WORD_ID
 
+typedef const char *(*NwWordTranslate)(const char *en);
+void nw_words_set_translate(NwWordTranslate fn);
+const char *nw_word_translate(const char *text, const char *en);
+
 const char *nw_word(NwWord w, int language);
 
 #endif

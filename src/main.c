@@ -28,6 +28,7 @@
 #include "vfs/extract.h"
 #ifdef NW_WITH_GAME
 #include "data/image.h"
+#include "menus/words.h"
 #include "frontend/cheatpanel.h"
 #include "frontend/controlpanel.h"
 #include "frontend/debug.h"
@@ -66,6 +67,7 @@
 #include "port/autosave.h"
 #include "save/saveworker.h"
 #include "port/scene.h"
+#include "port/text3d.h"
 #include "port/trace.h"
 #include "port/wide.h"
 #include "shim/shim.h"
@@ -699,6 +701,11 @@ static int nw_boot_prepare(const char *data_dir, NwClockMode mode, bool hardware
     if (!ok) {
         nw_log_error(NW_LOG_LOAD, "data image: %s", err);
         return 1;
+    }
+    {
+        bool ar = nw_font3d_tab_count() > 59;
+        nw_text3d_set_arabic(ar);
+        nw_words_set_translate(ar ? nw_port_ar : NULL);
     }
     if (strcmp(vfs.manifest->name, "USA v1.01") == 0) {
         nw_log_info(NW_LOG_LOAD,

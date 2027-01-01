@@ -330,7 +330,9 @@ static const struct {
 
 static const char *nw_row_word(const char *const *words, int language)
 {
-    return (unsigned)language < NW_WORD_LANGUAGES && words[language] ? words[language] : "";
+    return (unsigned)language < NW_WORD_LANGUAGES && words[language]
+               ? nw_word_translate(words[language], words[0])
+               : "";
 }
 
 const char *nw_tab_word(int tab, int language)

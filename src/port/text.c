@@ -1,5 +1,6 @@
 /* NewLanguage override: shoulder-button power-up texts hold Text3D's glyph codes so they show the bound button. */
 #include "game/gametypes.h"
+#include "port/text3d.h"
 
 extern s32 LANGUAGEOPTION;
 extern struct game_s Game;
@@ -144,20 +145,35 @@ static char *nw_speedshoes_text[6][7] = {
     { "HOUD DE v-TOETS INGEDRUKT", "OM SNELLER TE RENNEN", "", "", "", "", "" }
 };
 
+static char *nw_ar_sneakshoes_text[7];
+static char *nw_ar_fruitbazooka_text[7];
+static char *nw_ar_speedshoes_text[7];
+
+static char **nw_power_text(char *dst[7], char *src[7])
+{
+    if (!nw_text3d_arabic()) {
+        return src;
+    }
+    for (int i = 0; i < 7; i++) {
+        dst[i] = (char *)nw_port_ar(src[i]);
+    }
+    return dst;
+}
+
 void NewLanguage(s32 lang)
 {
     /* every table below has 6 languages; retail trusts the save's byte. English only without LANGUAGEOPTION */
     Game.language = lang >= 0 && lang < 6 && LANGUAGEOPTION ? lang : 0;
     PData[0].name = tSNEAKSHOES[Game.language];
-    PData[0].text = nw_sneakshoes_text[Game.language];
+    PData[0].text = nw_power_text(nw_ar_sneakshoes_text, nw_sneakshoes_text[Game.language]);
     PData[1].name = tDOUBLEJUMP[Game.language];
     PData[1].text = tDOUBLEJUMPTEXT[Game.language];
     PData[2].name = tDEATHTORNADOSPIN[Game.language];
     PData[2].text = tDEATHTORNADOSPINTEXT[Game.language];
     PData[3].name = tFRUITBAZOOKA[Game.language];
-    PData[3].text = nw_fruitbazooka_text[Game.language];
+    PData[3].text = nw_power_text(nw_ar_fruitbazooka_text, nw_fruitbazooka_text[Game.language]);
     PData[4].name = tSPEEDSHOES[Game.language];
-    PData[4].text = nw_speedshoes_text[Game.language];
+    PData[4].text = nw_power_text(nw_ar_speedshoes_text, nw_speedshoes_text[Game.language]);
     PData[5].name = tSUPERBELLYFLOP[Game.language];
     PData[5].text = tSUPERBELLYFLOPTEXT[Game.language];
     DefaultTimeTrialNames(0);

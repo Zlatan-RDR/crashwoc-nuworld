@@ -7,6 +7,7 @@
 #include "nu_types.h"
 #include "nups2/ps2ctl.h"
 #include "port/names.h"
+#include "port/text3d.h"
 
 #define NW_NAMEENTRY_GAME 2      /* game/game's NEW GAME name entry */
 #define NW_NAMEENTRY_TIME 15     /* and a time trial record's */
@@ -258,14 +259,14 @@ int nw_nameentry_hint(char lines[NW_NAMEENTRY_HINT_LINES][NW_NAMEENTRY_HINT_TEXT
         return 0;
     }
     int n = 0;
-    SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s", heading[l]);
-    SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s: %s", enter[l], tDONE[l]);
-    SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s: %s", back[l], erase[l]);
+    SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s", nw_port_ar(heading[l]));
+    SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s: %s", nw_port_ar(enter[l]), tDONE[l]);
+    SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s: %s", nw_port_ar(back[l]), nw_port_ar(erase[l]));
     if (nw_nameentry.menu == NW_NAMEENTRY_GAME) {
-        SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s: %s", escape[l], tCANCEL[l]);
+        SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s: %s", nw_port_ar(escape[l]), tCANCEL[l]);
     }
     if (pad) {
-        SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s", controller[l]);
+        SDL_snprintf(lines[n++], NW_NAMEENTRY_HINT_TEXT, "%s", nw_port_ar(controller[l]));
     }
     return n;
 }
