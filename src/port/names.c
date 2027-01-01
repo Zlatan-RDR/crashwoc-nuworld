@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "data/image.h"
 #include "game/gametypes.h"
 #include "game/game.retail.h"
 #include "gameplay/gameplay.h"
@@ -133,10 +134,27 @@ void NewLevelTime(s32 t)
 /* Retail's; resetting every record's name (a new game) drops their longer names. */
 void DefaultTimeTrialNames(s32 all)
 {
-    DefaultTimeTrialNames__retail(all);
     if (all) {
         SDL_zeroa(nw_names.game.time);
     }
+    if (nw_font3d_tab_count() > 59) {
+        /* Arabic ISO's default time trial strings are 5-7 bytes and overflow struct time_s.name[4] into itime. */
+        static const char *const ar_defaults[NW_SAVE_TIMES] = { "1.", "2.", "3." };
+        for (size_t l = 0; l < NW_SAVE_LEVELS; l++) {
+            for (size_t j = 0; j < NW_SAVE_TIMES; j++) {
+                struct time_s *t = &Game.level[l].time[j];
+                if (all || t->name[0] == '1' || t->name[0] == '2' || t->name[0] == '3' || t->name[0] == ':') {
+                    if (!all && t->name[0] == ':' && (t->itime == 0x0000009e || t->itime == 0x009e7cb8)) {
+                        t->itime = 0;
+                    }
+                    SDL_memset(t->name, 0, sizeof(t->name));
+                    SDL_strlcpy(t->name, ar_defaults[j], sizeof(t->name));
+                }
+            }
+        }
+        return;
+    }
+    DefaultTimeTrialNames__retail(all);
     /* Retail expects NUL-terminated 3-byte time names; clamp in case a localized table writes 4 bytes. */
     for (size_t l = 0; l < NW_SAVE_LEVELS; l++) {
         for (size_t j = 0; j < NW_SAVE_TIMES; j++) {
