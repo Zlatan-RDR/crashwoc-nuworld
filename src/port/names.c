@@ -137,4 +137,10 @@ void DefaultTimeTrialNames(s32 all)
     if (all) {
         SDL_zeroa(nw_names.game.time);
     }
+    /* Retail expects NUL-terminated 3-byte time names; clamp in case a localized table writes 4 bytes. */
+    for (size_t l = 0; l < NW_SAVE_LEVELS; l++) {
+        for (size_t j = 0; j < NW_SAVE_TIMES; j++) {
+            Game.level[l].time[j].name[NW_NAMES_OWN_TIME] = 0;
+        }
+    }
 }
