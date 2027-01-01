@@ -171,6 +171,29 @@ static struct numtl_s *nw_font3d_icon(const char *name)
 
 static struct font3dtab_s nw_font3d_tab[NW_FONT3D_MAX_ENTRIES];
 static struct nugscn_s *nw_font3d_bound_scene;
+static f32 nw_font3d_min_x[256];
+static f32 nw_font3d_max_x[256];
+static bool nw_font3d_has_bounds[256];
+
+/* Arabic joining masks from 02_encoding.json: visual pair (left, right) joins iff right accepts left & left accepts right. */
+static const uint8_t nw_font3d_ar_conn_left[32] = {
+    0x66u, 0x18u, 0x30u, 0x00u, 0x04u, 0x04u, 0x00u, 0x08u, 0x00u, 0x00u, 0x00u, 0x60u, 0x00u, 0x00u, 0x00u, 0x30u,
+    0x00u, 0x10u, 0x08u, 0x20u, 0x10u, 0x06u, 0x13u, 0x99u, 0x07u, 0x80u, 0x01u, 0x36u, 0x80u, 0x81u, 0x31u, 0xA6u,
+};
+static const uint8_t nw_font3d_ar_conn_right[32] = {
+    0xCCu, 0x90u, 0x65u, 0x00u, 0x14u, 0x00u, 0x00u, 0x08u, 0x01u, 0x00u, 0x00u, 0x40u, 0x01u, 0x00u, 0x00u, 0x60u,
+    0x09u, 0x80u, 0x2Cu, 0x31u, 0xC0u, 0x4Cu, 0x26u, 0x33u, 0x95u, 0x29u, 0x4Bu, 0xADu, 0x00u, 0x41u, 0x67u, 0x8Cu,
+};
+
+static bool nw_font3d_ar_connected(uint8_t left_ch, uint8_t right_ch)
+{
+    bool r_joins_left = (nw_font3d_ar_conn_left[right_ch >> 3] & (1u << (right_ch & 7))) != 0u;
+    bool l_joins_right = (nw_font3d_ar_conn_right[left_ch >> 3] & (1u << (left_ch & 7))) != 0u;
+    return r_joins_left && l_joins_right;
+}
+
+static struct nugobj_s *nw_font3d_gobj(const struct nuhspecial_s *obj);
+static void nw_font3d_bind_scene(void);
 
 void nw_font3d_release(void)
 {
@@ -178,6 +201,7 @@ void nw_font3d_release(void)
     nw_font3d_tints[0][1] = NULL;
     nw_font3d_tones[0][1] = nw_font3d_tones[1][1] = nw_font3d_tones[2][1] = NULL;
     nw_font3d_bound_scene = NULL;
+    memset(nw_font3d_has_bounds, 0, sizeof(nw_font3d_has_bounds));
 }
 
 static int nw_font3d_gradient(uint8_t (*px)[NW_FONT3D_RED_W][4], const float top[3], const float bottom[3], float low,
@@ -367,10 +391,129 @@ static f32 nw_font3d_cell_step(void)
     return nw_font3d_tab_count() > 59 ? 0.108f : 0.1f;
 }
 
+static f32 nw_font3d_draw_off(uint8_t c, f32 dx)
+{
+    if (c == ':' || c == '.') {
+        return -dx * 0.25f;
+    }
+    if (c == 'p') {
+        return dx * 5.5f;
+    }
+    return 0.0f;
+}
+
+static f32 nw_font3d_adv(uint8_t c, f32 dx)
+{
+    if (nw_font3d_target((char)c) >= 0) {
+        return dx * nw_font3d_width((char)c);
+    }
+    if (c == ':' || c == '.') {
+        return dx * 0.5f;
+    }
+    if (c == 'p') {
+        return dx * 12.0f;
+    }
+    return dx;
+}
+
+static bool nw_font3d_prompt_replaced(uint8_t c)
+{
+    int t = nw_font3d_target((char)c);
+    if (t < 0) {
+        return false;
+    }
+    return nw_font3d_glyphs.glyph[t].icon[0] != '\0' || nw_font3d_glyphs.glyph[t].text[0] != '\0';
+}
+
+static uint8_t nw_font3d_next_ch(const char *txt, s32 i)
+{
+    for (s32 j = i + 1; txt[j] != 0; j++) {
+        if (txt[j] == '#') {
+            if (txt[j + 1] != 0) {
+                j++;
+            }
+            continue;
+        }
+        return (uint8_t)txt[j];
+    }
+    return 0;
+}
+
+static f32 nw_font3d_pair_extra(uint8_t left_ch, uint8_t right_ch, f32 dx)
+{
+    if (nw_font3d_tab_count() <= 59 || PANEL3DMULX <= 0.0f || dx <= 0.0f) {
+        return 0.0f;
+    }
+    if (!nw_font3d_has_bounds[left_ch] || !nw_font3d_has_bounds[right_ch]) {
+        return 0.0f;
+    }
+    if (nw_font3d_ar_connected(left_ch, right_ch)) {
+        return 0.0f;
+    }
+    if (nw_font3d_prompt_replaced(left_ch) || nw_font3d_prompt_replaced(right_ch)) {
+        return 0.0f;
+    }
+    f32 scalex = dx / 0.108f;
+    f32 k = (FONT3DSIZE / PANEL3DMULX) * scalex;
+    f32 l_max = nw_font3d_draw_off(left_ch, dx) + nw_font3d_max_x[left_ch] * k;
+    f32 r_min = nw_font3d_adv(left_ch, dx) + nw_font3d_draw_off(right_ch, dx) + nw_font3d_min_x[right_ch] * k;
+    f32 gap = r_min - l_max;
+    f32 min_pad = ((left_ch == ':' || right_ch == ':') ? 0.015f : 0.008f) * scalex;
+    return gap < min_pad ? min_pad - gap : 0.0f;
+}
+
+static f32 nw_font3d_space_extra(uint8_t prev_ch, uint8_t next_ch, f32 dx)
+{
+    if (nw_font3d_tab_count() <= 59 || PANEL3DMULX <= 0.0f || dx <= 0.0f) {
+        return 0.0f;
+    }
+    if (!prev_ch || !next_ch || !nw_font3d_has_bounds[prev_ch] || !nw_font3d_has_bounds[next_ch]) {
+        return 0.0f;
+    }
+    if (nw_font3d_prompt_replaced(prev_ch) || nw_font3d_prompt_replaced(next_ch)) {
+        return 0.0f;
+    }
+    f32 scalex = dx / 0.108f;
+    f32 k = (FONT3DSIZE / PANEL3DMULX) * scalex;
+    f32 prev_max = nw_font3d_draw_off(prev_ch, dx) + nw_font3d_max_x[prev_ch] * k;
+    f32 next_min = nw_font3d_adv(prev_ch, dx) + dx + nw_font3d_draw_off(next_ch, dx) + nw_font3d_min_x[next_ch] * k;
+    f32 gap = next_min - prev_max;
+    f32 min_space = 0.045f * scalex;
+    return gap < min_space ? min_space - gap : 0.0f;
+}
+
+static f32 nw_font3d_width_x(const char *txt, f32 dx)
+{
+    if (nw_font3d_tab_count() <= 59 || Game.language == 0x63) {
+        return nw_font3d_cells(txt) * dx;
+    }
+    f32 w = 0.0f;
+    uint8_t prev_ch = 0;
+    for (s32 i = 0; txt[i] != 0; i++) {
+        if (txt[i] == '#') {
+            if (txt[i + 1] != 0) {
+                i++;
+            }
+            continue;
+        }
+        uint8_t c = (uint8_t)txt[i];
+        if (prev_ch != 0) {
+            w += nw_font3d_pair_extra(prev_ch, c, dx);
+        }
+        w += nw_font3d_adv(c, dx);
+        if (c == ' ') {
+            w += nw_font3d_space_extra(prev_ch, nw_font3d_next_ch(txt, i), dx);
+        }
+        prev_ch = c;
+    }
+    return w;
+}
+
 f32 nw_font3d_measure(const char *txt, f32 scalex)
 {
     nw_font3d_take();
-    return txt ? nw_font3d_cells(txt) * scalex * nw_font3d_cell_step() : 0.0f;
+    nw_font3d_bind_scene();
+    return txt ? nw_font3d_width_x(txt, scalex * nw_font3d_cell_step()) : 0.0f;
 }
 
 static bool nw_font3d_subtitle_marks;
@@ -412,6 +555,21 @@ static void nw_font3d_bind_scene(void)
         NuSpecialFind(font3d_scene, &dst->obj, name_buf);
     }
     nw_font3d_bound_scene = font3d_scene;
+    memset(nw_font3d_has_bounds, 0, sizeof(nw_font3d_has_bounds));
+    for (int b = 0; b < 256; b++) {
+        if (b == ' ') {
+            continue;
+        }
+        int idx = nw_font3d_remap_get((unsigned char)b);
+        if (idx >= 0 && idx < count) {
+            struct nugobj_s *g = nw_font3d_gobj(&nw_font3d_tab[idx].obj);
+            if (g) {
+                nw_font3d_min_x[b] = g->min.x;
+                nw_font3d_max_x[b] = g->max.x;
+                nw_font3d_has_bounds[b] = true;
+            }
+        }
+    }
     bool ar = count > 59;
     nw_text3d_set_arabic(ar);
     nw_words_set_translate(ar ? nw_port_ar : NULL);
@@ -664,10 +822,10 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
         return;
     }
 
-    w = nw_font3d_cells(txt);
-
+    nw_font3d_bind_scene();
     dx = scalex * nw_font3d_cell_step();
     font3d_dx = dx;
+    w = nw_font3d_width_x(txt, dx);
     dy = (scaley * 0.1f) * FONT3DYMUL;
     font3d_dy = dy;
     const void *owner = own ? (const void *)&nw_font3d_own : &nw_font3d_texts;
@@ -680,11 +838,11 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
     }
     i = align & 0xA;
     if (i == 8) {
-        x = x - (dx * w - dx * 0.5f);
+        x = x - (w - dx * 0.5f);
     } else if (i == 2) {
         x = x + dx * 0.5f;
     } else {
-        x = x - (dx * w * 0.5f - dx * 0.5f);
+        x = x - (w * 0.5f - dx * 0.5f);
     }
     struct numtl_s **tint = colour >= NW_FONT3D_GREY && colour <= NW_FONT3D_DIM ? nw_font3d_tint(colour) : NULL;
     struct numtl_s **theme = nw_menu_theme_table(nw_holiday_menu_theme(), colour);
@@ -692,6 +850,7 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
     nurndr_forced_mtl_table = theme ? theme : tint ? tint : &Font3DMtlTab[i][0];
     font3d_xleft = x - dx * 0.5f;
 
+    uint8_t prev_ch = 0;
     for (i = 0; i < l; i++) {
         nw_interp_slot(owner, text | (uint32_t)i);
         c = txt[i];
@@ -704,6 +863,8 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
             if ((c != '#') && (c1 != ' ')) {
                 goto Skip;
             }
+        } else if (c != '#' && prev_ch != 0) {
+            x += nw_font3d_pair_extra(prev_ch, (uint8_t)c, dx);
         }
         if ((c >= 0) || (c == (char)0xF8) || (c == (char)0xFE) || (nw_font3d_remap(c) != -1)) {
             if (c == '#') {
@@ -802,7 +963,12 @@ void Text3D(char *txt, f32 x, f32 y, f32 z, f32 scalex, f32 scaley, f32 scalez, 
         } else {
             x = x + dx * xpulse;
         }
-        if (Game.language == 0x63) {
+        if (Game.language != 0x63) {
+            if ((uint8_t)c == ' ') {
+                x += nw_font3d_space_extra(prev_ch, nw_font3d_next_ch(txt, i), dx);
+            }
+            prev_ch = (uint8_t)c;
+        } else {
             i++;
         }
     }
