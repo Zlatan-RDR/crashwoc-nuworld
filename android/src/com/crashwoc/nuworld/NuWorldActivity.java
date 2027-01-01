@@ -166,7 +166,7 @@ public class NuWorldActivity extends SDLActivity {
                     return;
                 }
                 final AlertDialog dialog = new AlertDialog.Builder(NuWorldActivity.this)
-                        .setTitle("فريق مجد للتعريب")
+                        .setTitle("كراش بانديكوت: غضب كورتيكس")
                         .setMessage("مقدّم من فريق مجد للتعريب\nالتعريب: هشام\nنقل البورت: حمزة")
                         .setPositiveButton("متابعة", null)
                         .create();

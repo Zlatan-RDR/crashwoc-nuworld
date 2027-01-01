@@ -55,7 +55,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("CONTINUE WITHOUT", "المتابعة بدونه", 64),
     ("ENABLE AUTOSAVE?", "تفعيل الحفظ التلقائي؟", 64),
     ("PROGRESS IS SAVED AUTOMATICALLY", "يحفظ التقدم تلقائياً", 64),
-    ("IN A SEPARATE SLOT. MANUAL SAVING", "في خانة مستقلة، ويعمل الحفظ", 64),
+    ("IN A SEPARATE SLOT. MANUAL SAVING", "في خانة مستقلة ويعمل الحفظ", 64),
     ("CAN STILL BE PERFORMED NORMALLY.", "اليدوي بشكل طبيعي.", 64),
     ("AUTOSAVE CAN BE TURNED ON AND OFF", "يمكنك تشغيله أو إيقافه", 64),
     ("AT ANY TIME IN THE OPTIONS MENU.", "من قائمة الخيارات.", 64),
@@ -326,7 +326,7 @@ PORT_STRINGS: list[tuple[str, str, int]] = [
     ("TEXTS AND VOICES OF THE GAME.", "نصوص وأصوات اللعبة.", 71),
     ("SAVES AFTER EVERY LEVEL.", "يحفظ بعد كل مرحلة.", 71),
     ("LEVELS TAKE AS LONG TO LOAD AS ON THE PS2.", "تحميل المراحل بسرعة PS2.", 71),
-    ("SHOWS YOUR LEVEL IN DISCORD.", "يعرض مرحلتك في DISCORD.", 71),
+    ("SHOWS YOUR LEVEL IN DISCORD.", "يعرض مرحلتك في ديسكورد.", 71),
     ("LOOKS FOR A NEWER NUWORLD AT STARTUP.", "يفحص التحديثات عند البدء.", 71),
 ]
 

@@ -665,9 +665,9 @@ void DrawMenu(struct cursor_s *cursor, s32 paused)
             char *c1 = (char *)nw_port_ar("PRESENTED BY MAJD LOCALIZATION");
             char *c2 = (char *)nw_port_ar("AR: HISHAM  -  PORT: HAMZA");
             const NwUpdateState upd = nw_update_shown();
-            const f32 top = (cursor->menu == 0 && upd.notice != NW_UPDATE_QUIET && !upd.tap) ? 0.72f : 0.92f;
-            Text3D(c1, 0.95f, top, 1.0f, 0.30f, 0.30f, 0.30f, 8, 0);
-            Text3D(c2, 0.95f, top - 0.09f, 1.0f, 0.26f, 0.26f, 0.26f, 8, 2);
+            const f32 top = (cursor->menu == 0 && upd.notice != NW_UPDATE_QUIET && !upd.tap) ? 0.72f : 0.96f;
+            Text3D(c1, 0.97f, top, 1.0f, 0.25f, 0.25f, 0.25f, 8, 0);
+            Text3D(c2, 0.97f, top - 0.06f, 1.0f, 0.21f, 0.21f, 0.21f, 8, 2);
         }
     }
     nw_menu_autosave_notice(cursor->menu == NW_MENU_NATIVE ? NW_MENU_NOTICE_TOP : NW_MENU_NOTICE_BOTTOM);
